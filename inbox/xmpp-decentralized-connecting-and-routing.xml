@@ -1,0 +1,250 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<!DOCTYPE xep SYSTEM 'xep.dtd' [
+  <!ENTITY % ents SYSTEM 'xep.ent'>
+%ents;
+]>
+<?xml-stylesheet type='text/xsl' href='xep.xsl'?>
+<xep>
+<header>
+  <title>XMPP Decentralized Connecting and Routing (XDCR)</title>
+  <abstract>This document defines a way to establish connections and route messages to XMPP entities without relying on central authorities.</abstract>
+  &LEGALNOTICE;
+  <number>xxxx</number>
+  <status>ProtoXEP</status>
+  <type>Standards Track</type>
+  <sig>Standards</sig>
+  <approver>Council</approver>
+  <dependencies>
+    <spec>XMPP Core</spec>
+    <spec>XEP-0030</spec>
+    <spec>XEP-0516</spec>
+  </dependencies>
+  <supersedes/>
+  <supersededby/>
+  <shortname>xdcr</shortname>
+  <tags>
+    <tag>xid</tag>
+    <tag>serverless</tag>
+  </tags>
+  &goffi;
+  <revision>
+    <version>0.0.1</version>
+    <date>2026-12-15</date>
+    <initials>jp</initials>
+    <remark><p>First draft.</p></remark>
+  </revision>
+</header>
+
+<section1 topic='Introduction' anchor='intro'>
+  <p>While classic XMPP client/server connections are usually working well, there are cases where it may be desirable to connect XMPP entities directly, without relying on a central server:</p>
+  <ul>
+    <li>Ad-hoc connection on Local Area Network (LAN), when people just want to chat or send files between devices without going out of the LAN.</li>
+    <li>Internet of Things, to make devices communicate via XMPP inside a LAN.</li>
+    <li>Be able to communicate when a server is down or inaccessible (e.g., in an area without Internet access, in a huge crowd where GSM may be saturated, when a server is down for maintenance or blocked).</li>
+    <li>For people wanting to have ad-hoc connections without letting any metadata in a central server.</li>
+    <li>To send files, make audio/video calls, chat, etc., easily between one or more devices on Internet or any Wide Area Network (WAN) without having to create accounts on a server.</li>
+  </ul>
+  <p>A previous effort has been successfully specified and used in the past with &xep0174;, but it only works on LANs, identities are not verified and can be spoofed, and it works with direct connections between entities which is fine in an ad-hoc LAN network, but won't scale in use cases with more entities.</p>
+  <p>In contrast, this specification makes peers reachable over the WAN (with NAT traversal), has cryptographically verifiable identities, does encryption and authentication by default, handles several entities per device, and multiple devices per entity, and is independent of the transport layer/discoverability methods. In short, while &xep0174; was reaching its goal in allowing quick LAN-only ad-hoc connections, this specification proposes a more generic and powerful mechanism.</p>
+  <p>XDCR is designed to be an additional tool in the XMPP belt, not to replace traditional client/server connections. Servers manage a lot of useful features (filter messages, offline storage, managing messages and notifications to save battery on mobile devices) and are essential to have a good experience. DNS-based domains are also useful to have user-friendly, email-like JIDs.</p>
+</section1>
+
+<section1 topic="Requirements" anchor="reqs">
+  <p>The design goals of this XEP are:</p>
+  <ul>
+    <li>Be independent of any central authority or component.</li>
+    <li>Be as simple as possible to implement, try to stay as close as possible to classic client/server connections.</li>
+    <li>Be independent from transport.</li>
+    <li>Let a device handle several entities.</li>
+    <li>Let an entity have several devices.</li>
+  </ul>
+</section1>
+
+<section1 topic='Glossary' anchor='glossary'>
+  <ul>
+    <li><strong>device</strong>: an XMPP peer instance.</li>
+    <li><strong>device ID</strong>: an opaque string identifying a device.</li>
+    <li><strong>entity</strong>: an XMPP account identified by a XID.</li>
+    <li><strong>XID</strong>: a JID generated as specified in &xep0516;.</li>
+    <li><strong>locator</strong>: an opaque string used by a backend to know how to reach a device.</li>
+    <li><strong>pairing</strong>: connecting devices, allowing them to exchange stanzas.</li>
+    <li><strong>backend</strong>: the layer where the XMPP streams are transported, specified in separated documents (see <link url='#backends'>Backends</link>).</li>
+  </ul>
+</section1>
+
+<section1 topic='Overview' anchor='overview'>
+  <p>Connection is made between devices, a device can handle several entities. Each device has an ID ("device ID"), and each entity uses a &xep0516;. Thanks to the use of XIDs, the same entity can use several devices.</p>
+  <p>This specification is independent of transport and many transports can be adapted to it (e.g., Yggdrasil, libP2P, Bluetooth mesh), and even used at the same time (e.g., one peer reachable via libP2P, another via Yggdrasil). How to use each transport will be specified in separated XEPs.</p>
+  <p>As a device can handle several entities, this specification can be used to connect to traditional XMPP servers.</p>
+</section1>
+
+<section1 topic='Protocol' anchor='protocol'>
+  <section2 topic='Overview' anchor='protocol-overview'>
+    <p>To contact an entity without a server, a peer needs three things:</p>
+    <ul>
+      <li>the XID of the entity to contact. It can be either already known, or discovered (see <link url="#device_entities_disco">below</link>)</li>
+      <li>a device ID, which is generated by a backend, and MUST be treated as an opaque string from the XMPP layer</li>
+      <li>a locator, which is a string used by the backend to know how to reach a device ID. It can be an IP/port combination or anything relevant to the backend used, and MUST be treated as an opaque string from the XMPP layer</li>
+    </ul>
+  </section2>
+  <section2 topic='Role Usually Done By Server' anchor='server-role'>
+    <p>Operations normally done by the server like retrieving the roster are obviously not doable in this configuration. The peer SHOULD handle those server-operated features by itself, in particular handling the roster: storing it locally, managing presence permissions, and broadcasting presence stanzas to roster subscribed entities.</p>
+  </section2>
+  <section2 topic='Establishing a Stream' anchor='stream'>
+    <p>To have the communication working between devices, an XMPP stream must be established. The XMPP stream is established on top of a transport which is established by the <link url='#backends'>backend</link>.</p>
+    <p>If Juliet wants to send a message to Romeo, she needs first his device ID and a locator (which can be either <link url="#device_entities_disco">discovered</link> or exchanged out of band). Once Romeo's device ID and locator are known, her device establishes a connection with Romeo's device by opening an XML stream as described in &rfc6120;.</p>
+    <p>The connection is made between devices, not between entities: all the entities hosted by a device share the same stream. In the 'to' and 'from' attributes of the stream, the <link url="#device_id">device JID</link> MUST be used.</p>
+    <p>Juliet's device opens a stream to Romeo's device:</p>
+
+    <example caption="Juliet's device opens a stream"><![CDATA[
+<stream:stream
+    xmlns='jabber:client'
+    xmlns:stream='http://etherx.jabber.org/streams'
+    from='juliet-device.xmpp-device.alt'
+    to='romeo-device.xmpp-device.alt'
+    version='1.0'>]]></example>
+
+    <p>Romeo's device responds with its own stream header:</p>
+
+    <example caption="Romeo's device responds with a stream header"><![CDATA[
+<stream:stream
+    xmlns='jabber:client'
+    xmlns:stream='http://etherx.jabber.org/streams'
+    from='romeo-device.xmpp-device.alt'
+    to='juliet-device.xmpp-device.alt'
+    version='1.0'>]]></example>
+
+    <p>As the backend has already authenticated and encrypted the connection, the device has no condition to set for the stream, and sends only the empty &lt;stream:features/&gt; element (see &rfc6120; <link url="https://www.rfc-editor.org/rfc/rfc6120#section-4.3.2">§4.3.2</link>):</p>
+
+    <example caption="Romeo's device sets no condition for the stream"><![CDATA[
+<stream:features xmlns:stream='http://etherx.jabber.org/streams'/>]]></example>
+
+    <p>Then Juliet's device asks which entities Romeo's device hosts, as explained in <link url='#device_entities_disco'>Device Entities Discovery</link>:</p>
+
+    <example caption="Juliet's device asks the entities hosted by Romeo's device"><![CDATA[
+<iq from='juliet-device.xmpp-device.alt'
+    id='jids1'
+    to='romeo-device.xmpp-device.alt'
+    type='get'>
+  <query xmlns='http://jabber.org/protocol/disco#items'/>
+</iq>]]></example>
+
+    <example caption="Romeo's device answers with the XIDs it hosts"><![CDATA[
+<iq from='romeo-device.xmpp-device.alt'
+    id='jids1'
+    to='juliet-device.xmpp-device.alt'
+    type='result'>
+  <query xmlns='http://jabber.org/protocol/disco#items'>
+    <item jid='0079b5562e8fe654f94078b112e8a98ba7901f853ae695bed7e0e3910bad049664@xid.alt/romeo-device'/>
+  </query>
+</iq>]]></example>
+
+    <p>The stream is open, Juliet can send her message to Romeo's XID, with Romeo's device ID as resource (see <link url='#xids_jids'>Entities XIDs and JIDs</link>):</p>
+
+    <example caption="Juliet sends a message to Romeo's XID"><![CDATA[
+<message from='0003a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b8@xid.alt/juliet-device'
+         id='msg1'
+         to='0079b5562e8fe654f94078b112e8a98ba7901f853ae695bed7e0e3910bad049664@xid.alt/romeo-device'
+         type='chat'>
+  <body>Wherefore art thou, Romeo?</body>
+</message>]]></example>
+
+    <p>Romeo's device then delivers the message to Romeo.</p>
+  </section2>
+
+  <section2 topic='Identities' anchor='identities'>
+    <p>Two main kinds of identities are used: the device ID, to identify a device, and the XID, to identify an entity.</p>
+    <section3 topic='Device ID and JID' anchor='device_id'>
+      <p>Each device has an ID which from the XMPP point of view is an opaque string. This ID is generated and used by the backend, and its authentication is done by the backend.</p>
+      <p>The device JID is built by suffixing its device ID with '.xmpp-device.alt'.</p>
+    </section3>
+    <section3 topic='Entities XIDs and JIDs' anchor='xids_jids'>
+      <p>An entity MUST use its &xep0516; (which is a valid JID) as bare JID, and MUST use the device ID as resource to make a full JID. When communicating with an entity, a client SHOULD verify that the XID is actually owned by the entity claiming it by doing a challenge as specified in <link url='https://xmpp.org/extensions/xep-0516.html#challenge'>XEP-0516 §6</link>.</p>
+      <p>Note that the same XID can be used on several devices (in a similar way as a JID can be used on several devices in a classic client/server connection), the full JID with the resource is then used to know which device must receive the stanza.</p>
+    </section3>
+  </section2>
+
+  <section2 topic='Routing' anchor='routing'>
+    <p>A device can host one or more entities. When receiving a stanza, a device MUST deliver it to the relevant entities by checking the 'to' attribute. Several devices MAY manage the same entities (e.g., in case of relaying peers).</p>
+    <p>When delivering a message, a sending device MUST select the device to send the message to. If a full JID is used, the resource is used to know which device to use. If a bare JID is used, the sending device MUST select the first device known to manage the requested XID. [<strong>TODO:</strong> the sending device could send the XEP-0280 carbon copy to other devices here].</p>
+    <p>If the recipient is an entity managed by the sending device itself, it MUST handle the stanza locally.</p>
+    <p>A device MUST NOT send a stanza to a device if it has not checked first with a <link url='https://xmpp.org/extensions/xep-0516.html#challenge'>XID Challenge</link>.</p>
+    <p>When there is no known or available device for the requested JID, the sending device SHOULD answer with a &lt;service-unavailable/&gt; stanza error.</p>
+  </section2>
+
+</section1>
+
+<section1 topic='Backends' anchor='backends'>
+  <p>Backends are handling the transport layer, they are specified in separated documents. A backend specification must explain how to establish a connection between two or more peers, and if applicable how to announce/discover peers.</p>
+</section1>
+
+<section1 topic='Device Entities Discovery' anchor='device_entities_disco'>
+  <p>To contact a peer, one needs the device ID and the entity XID. When an unknown device is discovered, the contacting peer needs to know at least one XID to establish a connection. To find one, a device MUST expose a list of public XIDs by answering &xep0030; disco#items queries with the public XIDs of the entities managed by it.</p>
+  <p><strong>Note:</strong> some or all managed XIDs MAY NOT be exposed publicly (e.g., if a user doesn't want to have its XIDs exposed publicly), in which case the contacting peer needs to know at least one XID to be able to establish contact (e.g., by out of band XID exchange).</p>
+</section1>
+
+<section1 topic='Discovering Support' anchor='disco'>
+  <p>If a client supports XDCR, it MUST advertise it by including the 'urn:xmpp:xdcr:0' discovery feature in response to a &xep0030; information request:</p>
+  <example caption="Service Discovery information request"><![CDATA[
+<iq from='juliet@example.org/balcony'
+    id='disco1'
+    to='romeo@montague.lit/orchard'
+    type='get'>
+  <query xmlns='http://jabber.org/protocol/disco#info'/>
+</iq>]]></example>
+  <example caption="Service Discovery information response"><![CDATA[
+<iq from='romeo@montague.lit/orchard'
+    id='disco1'
+    to='juliet@example.org/balcony'
+    type='result'>
+  <query xmlns='http://jabber.org/protocol/disco#info'>
+    <feature var='urn:xmpp:xdcr:0'/>
+  </query>
+</iq>]]></example>
+</section1>
+
+<section1 topic='Business Rules' anchor='rules'>
+  <p>The same &xep0516; MAY be used both in a classic client/server connection, and with this specification. While possible, this may lead to confusion notably with &xep0313; (as different messages can be received through server-based and serverless connections) so it is recommended to keep such entity data separated between server-based and serverless mode.</p>
+  <p>An entity MAY change device at any time, or be present on several devices to avoid being linked to a specific device, so the identity of an entity is tied to the XID and not the device.</p>
+</section1>
+
+<section1 topic='Implementation Notes' anchor='impl'>
+  <p>Depending on the backend, the devices may have several connections to many peers. To make the implementation as close as possible to normal client/server scenario, it is recommended to have a server abstraction which connects to the client with a single stream, replies to roster requests with a locally retrieved roster, and hides the various streams used by the backend.</p>
+  <p>Because a device can host multiple entities, it is possible that an entity from the device wants to communicate with another entity from the same device. To handle that, it is recommended to implement a "loopback" device which, instead of reaching the backend used for external devices, redirects the request to the other entity handled locally.</p>
+</section1>
+
+<section1 topic='Accessibility Considerations' anchor='access'>
+  <p>TODO</p>
+</section1>
+
+<section1 topic='Internationalization Considerations' anchor='i18n'>
+  <p>TODO</p>
+</section1>
+
+<section1 topic='Security Considerations' anchor='security'>
+  <p>A connection between two devices MUST be encrypted and authenticated for the given device IDs by the backend.</p>
+  <p>A device is never required to accept a connection from a device it does not know. Implementations SHOULD ask a user to confirm a new pairing.</p>
+  <p>There is currently a possibility of MITM if a device pretends to manage a XID and actually relays the challenge to another device. This is a known issue which will be fixed in a future revision of this specification. To mitigate, an entity SHOULD check out of band that a device ID is actually used with a given XID by an entity. <link url='#device_entities_disco'>Device Entities Discovery</link> SHOULD only be used on trusted devices (e.g., on a known LAN).</p>
+</section1>
+
+<section1 topic='Privacy Considerations' anchor='privacy'>
+  <p>As <link url='#device_entities_disco'>Device Entities Discovery</link> exposes publicly the XIDs managed by a device, publication SHOULD be opt-in (i.e., explicitly set by the end-user). A device MAY return no public JID at all.</p>
+</section1>
+
+<section1 topic='IANA Considerations' anchor='iana'>
+  <p>TODO</p>
+</section1>
+
+<section1 topic='XMPP Registrar Considerations' anchor='registrar'>
+  <p>TODO</p>
+</section1>
+
+<section1 topic='Acknowledgements' anchor='acks'>
+  <p>This work has been done for the <link url='https://nlnet.nl/project/ServerlessXMPP/'>Serverless and Metadata Reduction for XMPP</link> project. Many thanks to NLNet foundation and NGI Zero Core for funding the work on this specification.</p>
+</section1>
+
+<section1 topic='XML Schema' anchor='schema'>
+  <p>TODO</p>
+</section1>
+
+</xep>
