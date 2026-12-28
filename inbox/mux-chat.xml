@@ -7,7 +7,7 @@
 <xep>
 <header>
   <title>Multi-User eXchange (MUX)</title>
-  <abstract>This specification defines a group communication service whose rooms hold a persistent membership, ordered roles with permission sets, and several channels. Every text channel is also a Multi-User Chat room, so existing clients take part without change. The document is a framework: it defines the entities, the addressing, discovery, creation, joining, permissions, invitations and the stamps the service puts on messages, and reuses existing extensions for everything else.</abstract>
+  <abstract>This specification defines a group communication service whose rooms hold a persistent membership, ordered roles with permission sets, and several channels. Every text channel is also a Multi-User Chat room, so existing clients take part without change.</abstract>
   &LEGALNOTICE;
   <number>xxxx</number>
   <status>ProtoXEP</status>
@@ -24,7 +24,9 @@
     <spec>XEP-0050</spec>
     <spec>XEP-0059</spec>
     <spec>XEP-0060</spec>
+    <spec>XEP-0066</spec>
     <spec>XEP-0068</spec>
+    <spec>XEP-0077</spec>
     <spec>XEP-0082</spec>
     <spec>XEP-0084</spec>
     <spec>XEP-0115</spec>
@@ -34,6 +36,7 @@
     <spec>XEP-0317</spec>
     <spec>XEP-0334</spec>
     <spec>XEP-0359</spec>
+    <spec>XEP-0384</spec>
     <spec>XEP-0390</spec>
     <spec>XEP-0401</spec>
     <spec>XEP-0402</spec>
@@ -58,7 +61,7 @@
   </author>
   <revision>
     <version>0.0.1</version>
-    <date>2026-11-23</date>
+    <date>2026-12-28</date>
     <initials>pa</initials>
     <remark><p>First draft.</p></remark>
   </revision>
@@ -66,8 +69,8 @@
 
 <section1 topic='Introduction' anchor='intro'>
   <p>&xep0045; gives XMPP one room with one list of occupants, where membership and presence are the same thing and a client must be joined to be told anything. &xep0369; separated the two but needed a change on every participant's home server, which few deployed. Meanwhile group communication elsewhere settled on a different shape: a place with a persistent membership and ordered roles, divided into channels, some of them text and some of them voice.</p>
-  <p>MUX (Multi-User eXchange) is that shape on XMPP, without asking anything of the home server. A MUX service hosts <em>rooms</em>. A room has members, who stay members while offline, hats (&xep0317;) that carry permission sets, and <em>channels</em>. A text channel is a complete Multi-User Chat room backed by the room's state, so any client that speaks &xep0045; can read and write in it today. What the room needs beyond that - creation, a join that is not a presence, subscriptions, a paged member list, permissions, invitation tokens - is a small set of IQs in one namespace, defined here. Everything else is an existing extension used as written: &xep0313; for history, &xep0421; for identity, &xep0503; for the channel list, &xep0488; for invitation links, &xep0513; for mentions, &xep0424; and &xep0425; for retraction and moderation.</p>
-  <p>This document is a framework. It defines the entities and the least a client and a service need to share to interoperate, and leaves channel kinds other than text, end-to-end encryption, content filtering and the service's operation to companion documents. It is a successor proposal that adopts the points the XSF's "GC3" discussions agreed on (membership apart from presence, sending without a session, explicit creation, stable occupant identity, tokens for invitations) and the requirements of the "New MUC" proposal; it is a fork of neither. It is unrelated to &xep0451;, which multiplexes connections between servers and holds the shortname <tt>mux</tt>; the registrar names here are therefore <tt>mux-chat</tt>.</p>
+  <p>MUX (Multi-User eXchange) is that shape on XMPP, without asking anything of the home server. A MUX service hosts <em>rooms</em>. A room has members, who stay members while offline, hats (&xep0317;) that carry permission sets, and <em>channels</em>. A text channel is a complete Multi-User Chat room backed by the room's state, so any client that speaks &xep0045; can take part in it today. What the room needs beyond that - creation, a join that is not a presence, subscriptions, a paged member list, permissions, invitation tokens - is a small set of IQs in one namespace, defined here. Everything else is an existing extension, used as written but for the deviations this document names: &xep0313; for history, &xep0421; for identity, &xep0503; for the channel list, &xep0488; for invitation links, &xep0513; for mentions, &xep0424; and &xep0425; for retraction and moderation.</p>
+  <p>This document is a framework. It defines the entities and the least a client and a service need to share to interoperate, and leaves channel kinds other than text, content filtering and the operation of a service to companion documents. End-to-end encryption is that of &xep0384;; this document says how a room tells which of its channels use it and what the service does there. It is a successor proposal that adopts the points the XSF's "GC3" discussions agreed on (membership apart from presence, sending without a session, explicit creation, stable occupant identity, tokens for invitations) and the requirements of the "New MUC" proposal; it is a fork of neither. It is unrelated to &xep0451;, which multiplexes connections between servers and holds the shortname <tt>mux</tt>; the registrar names here are therefore <tt>mux-chat</tt>.</p>
 </section1>
 
 <section1 topic='Requirements' anchor='reqs'>
@@ -77,7 +80,8 @@
     <li>Roles are ordered and carry explicit permissions; an actor never acts on a peer or a superior.</li>
     <li>Every text channel is a XEP-0045 room to a client that knows nothing of this document.</li>
     <li>Discovery looks like a MUC service's, so room directories and client browsers work unchanged.</li>
-    <li>Rooms are created on purpose, never by a presence; an address is never reused.</li>
+    <li>An address is never reused.</li>
+    <li>Whether a channel is end-to-end encrypted is chosen when it is created, never changes, and is known to a client before it writes.</li>
     <li>Invitations are XMPP URIs any client can open.</li>
     <li>Nothing is required of the participants' home servers.</li>
   </ul>
@@ -94,7 +98,7 @@
     <di><dt>Room</dt><dd>A bare JID at the service with members, hats, bans, invitations and channels. The room JID is also its first text channel, the <em>lobby</em>.</dd></di>
     <di><dt>Channel</dt><dd>A bare JID at the service belonging to one room; it has a <em>kind</em>. This document defines the kind <tt>text</tt>.</dd></di>
     <di><dt>Member</dt><dd>A bare JID with a row in a room: an affiliation, a nick, hats and subscriptions. Membership ends by leaving, removal or ban, never by going offline.</dd></di>
-    <di><dt>Guest</dt><dd>A session admitted to a room without membership (<link url='#guests'>Guests</link>); it holds less than any member and leaves no row behind.</dd></di>
+    <di><dt>Guest</dt><dd>A session admitted to a room without membership (<link url='#guests'>Guests</link>); it holds less than any member and is forgotten when it goes.</dd></di>
     <di><dt>Session</dt><dd>A full JID receiving live traffic from a channel, as a XEP-0045 occupant.</dd></di>
     <di><dt>Occupant id</dt><dd>The &xep0421; identifier of a member, one per (member, room), the same in every channel of the room.</dd></di>
     <di><dt>Nick</dt><dd>The member's name in the room, one per member, shared by all its devices and channels.</dd></di>
@@ -102,6 +106,8 @@
     <di><dt>Permission</dt><dd>A name from the catalogue of <link url='#perm'>Hats and Permissions</link>, either room-wide or per channel.</dd></di>
     <di><dt>Overwrite</dt><dd>A channel's rule allowing or denying permissions to a hat or a member there.</dd></di>
     <di><dt>Join model</dt><dd>How a stranger becomes a member: <tt>open</tt>, <tt>knock</tt>, <tt>invite</tt> or <tt>closed</tt>.</dd></di>
+    <di><dt>Encrypted channel</dt><dd>A channel whose content is encrypted end to end with &xep0384;; the service refuses content in the clear there (<link url='#e2ee'>End-to-End Encryption</link>).</dd></di>
+    <di><dt>Clear channel</dt><dd>A text channel that is not end-to-end encrypted.</dd></di>
     <di><dt>Token</dt><dd>A &xep0488; invitation token issued by the room.</dd></di>
   </dl>
 </section1>
@@ -114,13 +120,13 @@
     <tr><td>Text channel</td><td><tt>verona.balcony@mux.example.org</tt></td><td>a XEP-0045 room over the room's state</td></tr>
     <tr><td>Member</td><td><tt>juliet@example.org</tt></td><td>a persistent row in one room</td></tr>
   </table>
-  <p>An address is a <em>slug</em>: one to N characters of <tt>a-z</tt>, <tt>0-9</tt>, <tt>_</tt> and <tt>-</tt> after lower-casing, N being the service's <tt>slug-max-length</tt> (see <link url='#disco-service'>the policy form</link>). A room's slug is its localpart; a channel's localpart is the room slug, a dot and the channel slug. This is the service's convention. A client MUST NOT derive the room from a channel JID: the channel's disco#info names its room (<link url='#disco-channel'>Discovery</link>). A service MAY give a room an opaque slug when the creator names none.</p>
-  <p>A slug once used MUST NOT be handed out again. A renamed channel's old JID answers every request with <tt>&lt;redirect/&gt;</tt> carrying <tt>xmpp:new@service?join</tt>; a destroyed channel's with <tt>&lt;gone/&gt;</tt> carrying its room's URI; a destroyed room's with an empty <tt>&lt;gone/&gt;</tt>. A presence to a JID with nothing behind it MUST be answered <tt>&lt;item-not-found/&gt;</tt>; it never creates anything.</p>
+  <p>An address is a <em>slug</em>: one to N characters of <tt>a-z</tt>, <tt>0-9</tt>, <tt>_</tt> and <tt>-</tt> after lower-casing, N being the service's <tt>slug-max-length</tt> (see <link url='#disco-service'>the policy form</link>). A room's slug is its localpart; a channel's localpart is the room slug, a dot and the channel slug. This is the service's convention. A client MUST NOT derive the room from a channel JID, nor a channel JID from a slug: the channel's disco#info names its room (<link url='#disco-channel'>Discovery</link>), and the <tt>jid</tt> in the answer to a creation is the address that counts. A room created by presence (<link url='#create-presence'>below</link>) has the localpart it was joined by, which need not be a slug and may contain dots. A service MAY give a room an opaque slug when the creator names none.</p>
+  <p>An address once used MUST NOT be handed out again. A renamed channel's old JID answers every request with <tt>&lt;redirect/&gt;</tt> carrying <tt>xmpp:new@service?join</tt>; a destroyed channel's with <tt>&lt;gone/&gt;</tt> carrying its room's URI; a destroyed room's with an empty <tt>&lt;gone/&gt;</tt>, or one carrying an alternate the destroyer named. The service MUST tell this only to a requester who sees the channel or, of a destroyed room, who belonged to it or could have read of it because it was public; anyone else is answered <tt>&lt;item-not-found/&gt;</tt>, as for an address never used. A presence to a JID with nothing behind it MUST be answered <tt>&lt;item-not-found/&gt;</tt>, unless the service creates rooms by presence.</p>
 </section1>
 
 <section1 topic='Discovery' anchor='disco'>
   <section2 topic='The service' anchor='disco-service'>
-    <p>The service answers &xep0030; like a MUC service does. Its disco#info MUST carry an identity <tt>conference/text</tt> named after the service, the features <tt>urn:xmpp:mux-chat:0</tt>, <tt>http://jabber.org/protocol/disco#info</tt>, <tt>http://jabber.org/protocol/disco#items</tt> and <tt>http://jabber.org/protocol/commands</tt>, and a &xep0128; form of type <tt>urn:xmpp:mux-chat:policy:0</tt> that says who may create rooms and on what terms. The feature <tt>urn:xmpp:mux-chat:0#create</tt> MUST be present exactly when the requester may create a room now without a token, so a client knows whether to offer it.</p>
+    <p>The service answers &xep0030; as a MUC service does. Its disco#info MUST carry an identity <tt>conference/text</tt> named after the service, the features <tt>urn:xmpp:mux-chat:0</tt>, <tt>http://jabber.org/protocol/muc</tt>, <tt>http://jabber.org/protocol/disco#info</tt>, <tt>http://jabber.org/protocol/disco#items</tt> and <tt>http://jabber.org/protocol/commands</tt>, and a &xep0128; form of type <tt>urn:xmpp:mux-chat:policy:0</tt> that says who may create rooms and on what terms. The feature <tt>urn:xmpp:mux-chat:0#create</tt> MUST be present exactly when the requester may create a room now without a token, so a client knows whether to offer it. The features <tt>urn:xmpp:mux-chat:0#default-subscriptions</tt>, <tt>urn:xmpp:mux-chat:clear:0</tt> and <tt>urn:xmpp:mucsub:0</tt> say that <link url='#default-subscriptions'>default subscriptions</link>, <link url='#e2ee-clear'>clear channels</link> and <link url='#messages-passive'>passive delivery</link> are offered.</p>
     <example caption='The service&apos;s disco#info, to a requester who may create'><![CDATA[
 <iq type='result' from='mux.example.org' to='romeo@example.org/orchard' id='d1'>
   <query xmlns='http://jabber.org/protocol/disco#info'>
@@ -128,13 +134,20 @@
     <feature var='http://jabber.org/protocol/commands'/>
     <feature var='http://jabber.org/protocol/disco#info'/>
     <feature var='http://jabber.org/protocol/disco#items'/>
+    <feature var='http://jabber.org/protocol/muc'/>
+    <feature var='urn:xmpp:mucsub:0'/>
     <feature var='urn:xmpp:mux-chat:0'/>
     <feature var='urn:xmpp:mux-chat:0#create'/>
+    <feature var='urn:xmpp:mux-chat:0#default-subscriptions'/>
+    <feature var='urn:xmpp:mux-chat:clear:0'/>
     <x xmlns='jabber:x:data' type='result'>
       <field var='FORM_TYPE' type='hidden'><value>urn:xmpp:mux-chat:policy:0</value></field>
       <field var='create' type='list-multi'><value>admins</value><value>local</value></field>
       <field var='local-domains' type='text-multi'><value>example.org</value></field>
       <field var='max-rooms-per-user'><value>10</value></field>
+      <field var='clear-channels' type='boolean'><value>1</value></field>
+      <field var='encrypted-lobby' type='boolean'><value>1</value></field>
+      <field var='create-by-presence' type='boolean'><value>0</value></field>
       <field var='create-challenge' type='list-single'><value>none</value></field>
       <field var='slug-max-length'><value>32</value></field>
       <field var='invite-max-lifetime'><value>2592000</value></field>
@@ -148,32 +161,39 @@
       <tr><td><tt>create</tt></td><td>who may create: <tt>admins</tt> (the service's administrators, always), <tt>local</tt> (users of <tt>local-domains</tt>), <tt>allowlist</tt> (JIDs the service names, not listed), <tt>token</tt> (whoever presents a creation token), <tt>anyone</tt></td></tr>
       <tr><td><tt>local-domains</tt></td><td>the domains <tt>local</tt> means</td></tr>
       <tr><td><tt>max-rooms-per-user</tt></td><td>how many rooms one user may have created; 0 is no bound</td></tr>
+      <tr><td><tt>clear-channels</tt></td><td>1: clear channels may be created (<link url='#e2ee-clear'>Clear channels</link>); absent is 0</td></tr>
+      <tr><td><tt>encrypted-lobby</tt></td><td>1: a room's lobby may be encrypted (<link url='#e2ee-lobby'>The lobby</link>); absent is 0</td></tr>
+      <tr><td><tt>create-by-presence</tt></td><td>1: a join of an unused address creates a room (<link url='#create-presence'>A room by presence</link>); absent is 0</td></tr>
       <tr><td><tt>create-challenge</tt></td><td><tt>none</tt>; other values (a &xep0158; challenge at creation) are left to a later document</td></tr>
-      <tr><td><tt>slug-max-length</tt></td><td>the longest address</td></tr>
+      <tr><td><tt>slug-max-length</tt></td><td>the longest slug</td></tr>
       <tr><td><tt>invite-max-lifetime</tt>, <tt>invite-max-uses</tt></td><td>the bounds an invitation's <tt>delay</tt> (seconds) and <tt>counter</tt> are clamped to; 0 uses is no bound</td></tr>
       <tr><td><tt>rules-url</tt></td><td>rules a creator must accept; absent when there are none</td></tr>
     </table>
-    <p>disco#items of the service lists every text channel, lobbies included, of every public room, as far as everyone may see it: one item per channel, named "Room · channel", each joinable as a MUC room. The node <tt>urn:xmpp:mux-chat:0#rooms</tt> lists the public rooms. Channels of other kinds and channels not everyone may see MUST NOT be listed.</p>
+    <p>disco#items of the service lists the text channels, lobbies included, of every public room that everyone may see: one item per channel, named "Room · channel", each joinable as a MUC room. A service MAY bound the list. The node <tt>urn:xmpp:mux-chat:0#rooms</tt> lists the public rooms. Channels of other kinds and channels not everyone may see MUST NOT be listed.</p>
   </section2>
   <section2 topic='A room' anchor='disco-room'>
-    <p>A room's disco#info is the lobby's (<link url='#muc-face'>The XEP-0045 Face</link>) plus the room's own: a second identity <tt>pubsub/service</tt> named after the room, the features <tt>urn:xmpp:mux-chat:0</tt>, <tt>urn:xmpp:spaces:0</tt> and <tt>http://jabber.org/protocol/pubsub</tt>, a form <tt>urn:xmpp:mux-chat:0#room</tt> and a form <tt>urn:xmpp:mux-chat:0#channel</tt> describing the lobby.</p>
-    <example caption='A room&apos;s disco#info (the MUC face&apos;s features and form left out)'><![CDATA[
+    <p>A room's disco#info is the lobby's (<link url='#muc-face'>The XEP-0045 face</link>) plus the room's own: a second identity <tt>pubsub/service</tt> named after the room, the features <tt>urn:xmpp:mux-chat:0</tt>, <tt>urn:xmpp:mux-chat:0#default-subscriptions</tt> and <tt>urn:xmpp:mux-chat:clear:0</tt> where the service offers them, <tt>urn:xmpp:spaces:0</tt> and <tt>http://jabber.org/protocol/pubsub</tt>, a form <tt>urn:xmpp:mux-chat:0#room</tt> and a form <tt>urn:xmpp:mux-chat:0#channel</tt> describing the lobby.</p>
+    <example caption='A room&apos;s disco#info (most of the MUC face&apos;s features and its form left out)'><![CDATA[
 <iq type='result' from='verona@mux.example.org' to='juliet@example.org/balcony' id='d2'>
   <query xmlns='http://jabber.org/protocol/disco#info'>
     <identity category='conference' type='text' name='Verona'/>
     <identity category='pubsub' type='service' name='Verona'/>
     <feature var='http://jabber.org/protocol/muc'/>
     <feature var='http://jabber.org/protocol/pubsub'/>
+    <feature var='muc_membersonly'/>
+    <feature var='muc_nonanonymous'/>
     <feature var='urn:xmpp:mux-chat:0'/>
+    <feature var='urn:xmpp:mux-chat:0#default-subscriptions'/>
+    <feature var='urn:xmpp:mux-chat:clear:0'/>
     <feature var='urn:xmpp:spaces:0'/>
     <x xmlns='jabber:x:data' type='result'>
       <field var='FORM_TYPE' type='hidden'><value>urn:xmpp:mux-chat:0#room</value></field>
       <field var='join-model' type='list-single'><value>invite</value></field>
       <field var='members'><value>12</value></field>
       <field var='online'><value>3</value></field>
-      <field var='invite-create'><value>members</value></field>
+      <field var='invite-create'><value>admins</value></field>
       <field var='guests' type='boolean'><value>0</value></field>
-      <field var='channels'><value>3</value></field>
+      <field var='channels'><value>5</value></field>
     </x>
     <x xmlns='jabber:x:data' type='result'>
       <field var='FORM_TYPE' type='hidden'><value>urn:xmpp:mux-chat:0#channel</value></field>
@@ -182,12 +202,16 @@
       <field var='privacy' type='list-single'><value>inherit</value></field>
       <field var='position'><value>10</value></field>
       <field var='category'><value>Text</value></field>
+      <field var='requires' type='list-multi'/>
       <field var='history' type='list-single'><value>shared</value></field>
       <field var='history-days'><value>0</value></field>
+      <field var='encryption' type='list-single'><value>omemo</value></field>
+      <field var='guest-jids' type='boolean'><value>0</value></field>
     </x>
   </query>
 </iq>]]></example>
-    <p><tt>members</tt> counts the members (guests are not counted), <tt>online</tt> those with a session in any channel, <tt>channels</tt> the channels the requester may see; <tt>invite-create</tt> says who may issue invitations: <tt>admins</tt>, <tt>moderators</tt>, <tt>members</tt> or <tt>hats:URI</tt>; <tt>guests</tt> whether guests may join (<link url='#guests'>Guests</link>). disco#items of a room with no node is empty, as &xep0045; has it; the node <tt>urn:xmpp:spaces:0</tt> is the channel list (<link url='#disco-channels'>below</link>).</p>
+    <p><tt>members</tt> counts the members (guests are not counted), <tt>online</tt> those with a session in any channel, <tt>channels</tt> the channels the requester may see, so that the number tells nobody of a hidden one; <tt>invite-create</tt> says who may issue invitations: <tt>admins</tt> (the default), <tt>moderators</tt>, <tt>members</tt> or <tt>hats:URI</tt>; <tt>guests</tt> whether guests may join (<link url='#guests'>Guests</link>). disco#items of a room with no node is empty, as &xep0045; allows; the node <tt>urn:xmpp:spaces:0</tt> is the channel list (<link url='#disco-channels'>below</link>).</p>
+    <p>A room is <em>public</em> or <em>private</em>. A private room is not listed and answers a JID that is no member of it <tt>&lt;item-not-found/&gt;</tt> (<link url='#rules'>Business Rules</link>). A private room whose join model is <tt>open</tt> nevertheless answers a disco#info without a node to anyone, for the lobby and for the channels everyone sees, since MUC clients ask for it before they join.</p>
   </section2>
   <section2 topic='A channel' anchor='disco-channel'>
     <p>A channel's disco#info carries one identity by its kind (<tt>conference/text</tt> for a text channel) named "Room · channel", the features <tt>urn:xmpp:mux-chat:0</tt> and <tt>urn:xmpp:spaces:0</tt>, a &xep0503; form whose <tt>parent</tt> is the room's channel node, and the form <tt>urn:xmpp:mux-chat:0#channel</tt>. A text channel adds the MUC face's identity, features and <tt>muc#roominfo</tt> form, whose <tt>muc#roomconfig_pubsub</tt> field names the same node.</p>
@@ -206,10 +230,12 @@
       <field var='kind' type='list-single'><value>text</value></field>
       <field var='room' type='jid-single'><value>verona@mux.example.org</value></field>
       <field var='privacy' type='list-single'><value>hats</value></field>
-      <field var='position'><value>20</value></field>
+      <field var='position'><value>40</value></field>
       <field var='category'><value>Text</value></field>
+      <field var='requires' type='list-multi'/>
       <field var='history' type='list-single'><value>since-join</value></field>
       <field var='history-days'><value>365</value></field>
+      <field var='guest-jids' type='boolean'><value>0</value></field>
     </x>
   </query>
 </iq>]]></example>
@@ -217,16 +243,18 @@
       <tr><th>Field</th><th>Meaning</th></tr>
       <tr><td><tt>kind</tt></td><td><tt>text</tt>; other kinds are defined by other documents</td></tr>
       <tr><td><tt>room</tt></td><td>the room's JID</td></tr>
-      <tr><td><tt>privacy</tt></td><td><tt>inherit</tt> (whoever sees the room), <tt>hats</tt> (the hats named at creation), <tt>explicit</tt> (nobody but by overwrite)</td></tr>
+      <tr><td><tt>privacy</tt></td><td><tt>inherit</tt> (whoever sees the room), <tt>hats</tt> (the hats named), <tt>explicit</tt> (nobody but by overwrite)</td></tr>
       <tr><td><tt>position</tt>, <tt>category</tt></td><td>the sort key and the heading a client groups channels under</td></tr>
+      <tr><td><tt>requires</tt></td><td>list-multi of &xep0030; feature vars: the channel's mode, or what a client needs to take part (<link url='#requires'>Channel requirements</link>); absent or empty for an encrypted channel and for the lobby</td></tr>
+      <tr><td><tt>encryption</tt></td><td>on the lobby alone: <tt>omemo</tt> when it is encrypted, <tt>none</tt> or absent when it is not (<link url='#e2ee-lobby'>The lobby</link>)</td></tr>
       <tr><td><tt>history</tt></td><td><tt>shared</tt>: every member reads the whole archive; <tt>since-join</tt>: a member reads nothing older than its membership</td></tr>
       <tr><td><tt>history-days</tt></td><td>how many days the archive keeps a message; 0 is for ever</td></tr>
-      <tr><td><tt>requires</tt></td><td>list-multi of &xep0030; feature vars a client needs to take part (<link url='#requires'>Channel requirements</link>); absent or empty for a channel any client may join</td></tr>
+      <tr><td><tt>guest-jids</tt></td><td>1 when the members' real JIDs are shown to this channel's guests (<link url='#guests'>Guests</link>), so a client can tell an owner before opening the channel to them</td></tr>
     </table>
-    <p>A channel the requester may not see, and every channel of a private room to a JID that is not its member, MUST answer <tt>&lt;item-not-found/&gt;</tt>, as a channel that does not exist would.</p>
+    <p>A channel the requester may not see, and every channel of a private room to a JID that is not its member, MUST answer <tt>&lt;item-not-found/&gt;</tt> to every request, as a channel that does not exist would.</p>
   </section2>
   <section2 topic='The channel list' anchor='disco-channels'>
-    <p>The room JID is a &xep0060; service for one node, <tt>urn:xmpp:spaces:0</tt>, laid out as &xep0503; prescribes: one item per channel the requester may see, its id the channel's JID, its payload a &xep0402; <tt>&lt;conference/&gt;</tt> whose <tt>&lt;extensions/&gt;</tt> carry a <tt>&lt;channel/&gt;</tt> element of this namespace with the channel's <tt>kind</tt>, <tt>position</tt> and <tt>category</tt>, and, for a channel with requirements, a <tt>&lt;requires&gt;</tt> child with one <tt>&lt;feature var='…'/&gt;</tt> per feature var. The lobby's bookmark says <tt>autojoin='true'</tt>.</p>
+    <p>The room JID is a &xep0060; service for one node, <tt>urn:xmpp:spaces:0</tt>, laid out as &xep0503; prescribes: one item per channel the requester may see, its id the channel's JID, its payload a &xep0402; <tt>&lt;conference/&gt;</tt> whose <tt>&lt;extensions/&gt;</tt> carry a <tt>&lt;channel/&gt;</tt> element of this namespace with the channel's <tt>kind</tt>, <tt>position</tt> and <tt>category</tt>, and, for a channel with requirements, a <tt>&lt;requires&gt;</tt> child with one <tt>&lt;feature var='…'/&gt;</tt> per feature var. The lobby's bookmark says <tt>autojoin='true'</tt>, and its <tt>&lt;channel/&gt;</tt> <tt>encryption='omemo'</tt> when the lobby is encrypted.</p>
     <example caption='A client fetches the channel list'><![CDATA[
 <iq type='get' to='verona@mux.example.org' id='p1'>
   <pubsub xmlns='http://jabber.org/protocol/pubsub'>
@@ -240,22 +268,37 @@
       <item id='verona@mux.example.org'>
         <conference xmlns='urn:xmpp:bookmarks:1' name='general' autojoin='true'>
           <extensions>
-            <channel xmlns='urn:xmpp:mux-chat:0' kind='text' position='10' category='Text'/>
+            <channel xmlns='urn:xmpp:mux-chat:0' kind='text' position='10' category='Text'
+                     encryption='omemo'/>
+          </extensions>
+        </conference>
+      </item>
+      <item id='verona.random@mux.example.org'>
+        <conference xmlns='urn:xmpp:bookmarks:1' name='random'>
+          <extensions>
+            <channel xmlns='urn:xmpp:mux-chat:0' kind='text' position='20' category='Text'/>
+          </extensions>
+        </conference>
+      </item>
+      <item id='verona.voice@mux.example.org'>
+        <conference xmlns='urn:xmpp:bookmarks:1' name='Voice'>
+          <extensions>
+            <channel xmlns='urn:xmpp:mux-chat:0' kind='voice' position='30' category='Voice'/>
           </extensions>
         </conference>
       </item>
       <item id='verona.balcony@mux.example.org'>
         <conference xmlns='urn:xmpp:bookmarks:1' name='balcony'>
           <extensions>
-            <channel xmlns='urn:xmpp:mux-chat:0' kind='text' position='20' category='Text'/>
+            <channel xmlns='urn:xmpp:mux-chat:0' kind='text' position='40' category='Text'/>
           </extensions>
         </conference>
       </item>
-      <item id='verona.vault@mux.example.org'>
-        <conference xmlns='urn:xmpp:bookmarks:1' name='vault'>
+      <item id='verona.square@mux.example.org'>
+        <conference xmlns='urn:xmpp:bookmarks:1' name='square'>
           <extensions>
-            <channel xmlns='urn:xmpp:mux-chat:0' kind='text' position='30' category='Text'>
-              <requires><feature var='urn:xmpp:mls:1'/></requires>
+            <channel xmlns='urn:xmpp:mux-chat:0' kind='text' position='50' category='Text'>
+              <requires><feature var='urn:xmpp:mux-chat:clear:0'/></requires>
             </channel>
           </extensions>
         </conference>
@@ -263,13 +306,13 @@
     </items>
   </pubsub>
 </iq>]]></example>
-    <p>Members are subscribed to the node by being members; anyone who may see the room MAY subscribe. A channel created, changed or renamed is an item notification, one destroyed or hidden from the recipient a retraction, sent as <tt>type='headline'</tt> messages to the bare JIDs of those who see it. Items are paged by &xep0059; or <tt>max_items</tt>. Publishing by clients is <tt>&lt;forbidden/&gt;</tt> with <tt>&lt;publisher-not-allowed/&gt;</tt>; the node configuration is read-only. A private room's node answers <tt>&lt;not-allowed/&gt;</tt> with <tt>&lt;closed-node/&gt;</tt> to a JID that is not a member.</p>
+    <p>Members are subscribed to the node by being members; anyone who may see the room MAY subscribe. A channel created, changed or renamed is an item notification (a renamed one with a retraction of the old id), one destroyed or hidden from the recipient a retraction, sent as <tt>type='headline'</tt> messages to the bare JIDs of those who see it or saw it. Items are paged by &xep0059; or <tt>max_items</tt>. Publishing by clients is <tt>&lt;forbidden/&gt;</tt> with <tt>&lt;publisher-not-allowed/&gt;</tt>; the node configuration is read-only.</p>
   </section2>
 </section1>
 
 <section1 topic='Creating' anchor='create'>
   <section2 topic='A room' anchor='create-room'>
-    <p>A room is created at the service by an IQ carrying a submitted form of type <tt>urn:xmpp:mux-chat:0#roomconfig</tt>, or by the &xep0050; command <tt>urn:xmpp:mux-chat:0#create</tt> whose first stage offers the same form and whose result is a form of type <tt>urn:xmpp:mux-chat:0#created</tt> with the fields <tt>room</tt> (jid-single) and <tt>channels</tt> (jid-multi). A service MUST support both. Either way the creator becomes the room's owner, with its localpart as nick.</p>
+    <p>A room is created at the service by an IQ carrying a submitted form of type <tt>urn:xmpp:mux-chat:0#roomconfig</tt>, or by the &xep0050; command <tt>urn:xmpp:mux-chat:0#create</tt> whose first stage offers the same form and whose result is a form of type <tt>urn:xmpp:mux-chat:0#created</tt> with the fields <tt>room</tt> (jid-single), <tt>channels</tt> (jid-multi) and, where they apply, <tt>encryption</tt> and <tt>invite-link</tt>. A service MUST support both. Either way the creator becomes the room's owner, with its localpart as nick.</p>
     <example caption='Romeo creates a room'><![CDATA[
 <iq type='set' to='mux.example.org' id='c1'>
   <create xmlns='urn:xmpp:mux-chat:0' room='verona'>
@@ -279,12 +322,14 @@
       <field var='public'><value>0</value></field>
       <field var='join-model'><value>invite</value></field>
       <field var='template'><value>team</value></field>
+      <field var='encryption'><value>encrypted</value></field>
+      <field var='rules-accepted'><value>1</value></field>
     </x>
   </create>
 </iq>
 
 <iq type='result' from='mux.example.org' to='romeo@example.org/orchard' id='c1'>
-  <created xmlns='urn:xmpp:mux-chat:0' room='verona@mux.example.org'>
+  <created xmlns='urn:xmpp:mux-chat:0' room='verona@mux.example.org' encryption='omemo'>
     <channel jid='verona@mux.example.org' kind='text' name='general'/>
     <channel jid='verona.random@mux.example.org' kind='text' name='random'/>
     <channel jid='verona.voice@mux.example.org' kind='voice' name='Voice'/>
@@ -297,15 +342,26 @@
       <tr><td><tt>public</tt></td><td>listed in the service's disco#items; default 0</td></tr>
       <tr><td><tt>join-model</tt></td><td><tt>open</tt>, <tt>knock</tt>, <tt>invite</tt> (default), <tt>closed</tt></td></tr>
       <tr><td><tt>guests</tt></td><td>whether guests may join (<link url='#guests'>Guests</link>); default 1 for a public room or the <tt>meeting</tt> template, else 0</td></tr>
-      <tr><td><tt>template</tt></td><td>which channels the room starts with: <tt>private-group</tt> (the lobby only, default), <tt>team</tt>, <tt>community</tt>, <tt>meeting</tt> (the lobby and one voice channel, <tt>join-model</tt> <tt>open</tt> and <tt>guests</tt> 1 unless the form says otherwise, and an invitation issued to the creator in the answer); a service MAY offer others and MAY add channels of its own</td></tr>
+      <tr><td><tt>template</tt></td><td>which channels the room starts with: <tt>private-group</tt> (the lobby only, default), <tt>team</tt>, <tt>community</tt>, <tt>meeting</tt> (the lobby and one voice channel; <tt>join-model</tt> <tt>open</tt>, <tt>guests</tt> 1 and <tt>history</tt> <tt>since-join</tt> unless the form says otherwise; an invitation issued to the creator in the answer); a service MAY offer others and MAY add channels of its own</td></tr>
+      <tr><td><tt>encryption</tt></td><td>the lobby's mode: <tt>encrypted</tt> or <tt>none</tt> (<link url='#e2ee-lobby'>The lobby</link>). When it is not given the service chooses; it SHOULD choose <tt>encrypted</tt> for the templates <tt>private-group</tt> and <tt>team</tt> when the room is not public, its join model is not <tt>open</tt> and it takes no guests, and <tt>none</tt> otherwise</td></tr>
       <tr><td><tt>history</tt>, <tt>history-days</tt></td><td>the lobby's archive policy</td></tr>
       <tr><td><tt>creation-token</tt></td><td>when the policy admits <tt>token</tt></td></tr>
       <tr><td><tt>rules-accepted</tt></td><td>1, when the policy names <tt>rules-url</tt></td></tr>
     </table>
-    <p>Errors: <tt>&lt;conflict/&gt;</tt> (the address is or was in use), <tt>&lt;jid-malformed/&gt;</tt> (not a slug), <tt>&lt;bad-request/&gt;</tt> (a value out of range), <tt>&lt;not-allowed/&gt;</tt> (the policy does not admit the requester), <tt>&lt;not-authorized/&gt;</tt> (a wrong creation token), <tt>&lt;resource-constraint/&gt;</tt> (at <tt>max-rooms-per-user</tt>), <tt>&lt;policy-violation/&gt;</tt> (the rules not accepted). A requester without a localpart MUST NOT be allowed to create.</p>
+    <p><tt>&lt;created/&gt;</tt> carries <tt>encryption='omemo'</tt> when the lobby is encrypted. A client MUST take the lobby's mode from the answer and not from what it asked for, and SHOULD tell the user when the two differ. The answer to a <tt>meeting</tt> carries the creator's invitation as <tt>&lt;invite uri='xmpp:…' expire='…'/&gt;</tt> (<link url='#invites'>Invitations</link>).</p>
+    <p>Errors: <tt>&lt;conflict/&gt;</tt> (the address is or was in use), <tt>&lt;jid-malformed/&gt;</tt> (not a slug), <tt>&lt;bad-request/&gt;</tt> (a value out of range), <tt>&lt;not-allowed/&gt;</tt> (the policy does not admit the requester), <tt>&lt;not-authorized/&gt;</tt> (a wrong creation token), <tt>&lt;resource-constraint/&gt;</tt> (at <tt>max-rooms-per-user</tt>), <tt>&lt;policy-violation/&gt;</tt> (the rules not accepted). A requester without a localpart, and an anonymous login the service knows as one, MUST NOT be allowed to create.</p>
+  </section2>
+  <section2 topic='A room by presence' anchor='create-presence'>
+    <p>OPTIONAL: XEP-0045 clients that know no commands create a room by joining an address nobody uses, but on a service beside a server's own MUC service a mistyped address is better an error. A service that supports it says <tt>create-by-presence</tt> 1 in the policy form and does as &xep0045; says for creating a room, with these rules.</p>
+    <ul>
+      <li>The join presence of an account that may create rooms without a token makes a locked room with that account as owner; its self-presence carries the status codes 110 and 201. Until it is unlocked the room MUST NOT exist for anyone else, administrators included, and nothing is archived. Its disco#info to the creator is that of a XEP-0045 room without the features and forms of this document: it has no mode yet.</li>
+      <li>The owner's <tt>muc#owner</tt> form is submitted once to unlock it: an empty submission takes the values offered, which are a clear lobby, not listed, join model <tt>open</tt>. <tt>muc#roomconfig_membersonly</tt> 1 is the join model <tt>invite</tt>. The submission also chooses the lobby's mode: with <tt>muc#roomconfig_membersonly</tt> 1 <em>and</em> <tt>muc#roomconfig_whois</tt> <tt>anyone</tt>, which is what clients ask for when they create a private group, the lobby is encrypted; with anything else it is clear. After the submission the service MUST send the creator's sessions status code 104, so they read the room's disco#info again.</li>
+      <li>A submission of type <tt>cancel</tt> destroys the room. A room left locked is removed when its creator's last session leaves it, and after a time the service chooses; it leaves no trace, and its address is free again.</li>
+      <li>An account that may not create is answered <tt>&lt;not-allowed/&gt;</tt>; so is everyone where the policy names <tt>rules-url</tt>, which no MUC client can show. An address used before is answered as <link url='#addressing'>above</link>, or <tt>&lt;not-allowed/&gt;</tt> where a stranger may not learn more. An address where the channels of an existing room have theirs MUST NOT become a room.</li>
+    </ul>
   </section2>
   <section2 topic='A channel' anchor='create-channel'>
-    <p>A channel is created at the room JID by a member holding <tt>manage-channels</tt>, with <tt>&lt;create-channel/&gt;</tt> carrying a submitted form of type <tt>urn:xmpp:mux-chat:0#channelconfig</tt>, or by the command <tt>urn:xmpp:mux-chat:0#create-channel</tt>. The fields are <tt>slug</tt> (required), <tt>name</tt>, <tt>kind</tt> (default <tt>text</tt>), <tt>privacy</tt> (default <tt>inherit</tt>), <tt>hats</tt> (the hat URIs <tt>privacy</tt> <tt>hats</tt> opens the channel to), <tt>category</tt>, <tt>position</tt> (default: after the last), <tt>history</tt>, <tt>history-days</tt> and <tt>requires</tt>; a kind defined elsewhere adds its own. The answer is <tt>&lt;created/&gt;</tt> with the one channel.</p>
+    <p>A channel is created at the room JID by a member holding <tt>manage-channels</tt>, with <tt>&lt;create-channel/&gt;</tt> carrying a submitted form of type <tt>urn:xmpp:mux-chat:0#channelconfig</tt>, or by the command <tt>urn:xmpp:mux-chat:0#create-channel</tt>. The fields are <tt>slug</tt> (required), <tt>name</tt>, <tt>kind</tt> (default <tt>text</tt>), <tt>privacy</tt> (default <tt>inherit</tt>), <tt>hats</tt> (the hat URIs <tt>privacy</tt> <tt>hats</tt> opens the channel to), <tt>category</tt>, <tt>position</tt> (default: after the last), <tt>history</tt> (default <tt>shared</tt>), <tt>history-days</tt> (default 0) and <tt>requires</tt>; a kind defined elsewhere adds its own. The answer is <tt>&lt;created/&gt;</tt> with the one channel. A service whose channels have addresses of their own MAY give the channel another address than the slug asks for.</p>
     <example caption='A channel for the moderators&apos; hat'><![CDATA[
 <iq type='set' to='verona@mux.example.org' id='c2'>
   <create-channel xmlns='urn:xmpp:mux-chat:0'>
@@ -313,9 +369,11 @@
       <field var='FORM_TYPE'><value>urn:xmpp:mux-chat:0#channelconfig</value></field>
       <field var='slug'><value>balcony</value></field>
       <field var='name'><value>balcony</value></field>
+      <field var='category'><value>Text</value></field>
       <field var='privacy'><value>hats</value></field>
       <field var='hats'><value>urn:xmpp:mux-chat:hat:moderator</value></field>
       <field var='history'><value>since-join</value></field>
+      <field var='history-days'><value>365</value></field>
     </x>
   </create-channel>
 </iq>
@@ -325,11 +383,12 @@
     <channel jid='verona.balcony@mux.example.org' kind='text' name='balcony'/>
   </created>
 </iq>]]></example>
-    <p>A <tt>requires</tt> value the service cannot enforce is <tt>&lt;bad-request/&gt;</tt>.</p>
+    <p>The channel's mode is chosen here and never changes (<link url='#e2ee'>End-to-End Encryption</link>): without <tt>requires</tt> a text channel is an encrypted channel; with <tt>requires</tt> naming <tt>urn:xmpp:mux-chat:clear:0</tt> it is a clear one, which is <tt>&lt;not-allowed/&gt;</tt> where the policy's <tt>clear-channels</tt> is 0 and <tt>&lt;bad-request/&gt;</tt> for another kind or beside another mode. A <tt>requires</tt> value the service cannot enforce is <tt>&lt;bad-request/&gt;</tt>. The command MAY ask for the mode in words, as the list-single field <tt>encryption</tt> with the values <tt>encrypted</tt> (default) and <tt>none</tt>, for clients that know nothing of <tt>requires</tt>.</p>
+    <p>A channel with privacy <tt>explicit</tt> is seen by the room's owners and its creator until others open it. Naming a hat at or above one's own is <tt>&lt;forbidden/&gt;</tt>.</p>
   </section2>
   <section2 topic='Changing and destroying' anchor='update'>
-    <p><tt>&lt;update/&gt;</tt> with a submitted form changes settings. To the room JID it takes a <tt>#roomconfig</tt> form with the room's settings: <tt>name</tt>, <tt>description</tt>, <tt>public</tt>, <tt>join-model</tt>, <tt>invite-create</tt>, <tt>guests</tt> (<tt>manage-room</tt> needed; setting <tt>guests</tt> to 0 removes the guests present), and the lobby's channel settings. To a channel JID it takes a <tt>#channelconfig</tt> form with the channel's: <tt>channel-name</tt>, <tt>position</tt>, <tt>category</tt>, <tt>privacy</tt> with <tt>hats</tt>, <tt>history</tt>, <tt>history-days</tt>, <tt>requires</tt>, and <tt>slug</tt> for a rename (<tt>manage-channels</tt> needed). A requirement added to a channel ends the sessions that lack it. A form naming nothing is <tt>&lt;bad-request/&gt;</tt>. The command <tt>urn:xmpp:mux-chat:0#update</tt> offers the current values.</p>
-    <p><tt>&lt;destroy/&gt;</tt> with an optional <tt>&lt;reason/&gt;</tt> to a channel removes it (<tt>manage-channels</tt>); to the room JID it destroys the room with every channel (owners only). The command <tt>urn:xmpp:mux-chat:0#delete</tt> asks for confirmation first. Sessions in a destroyed text channel receive the XEP-0045 <tt>&lt;destroy/&gt;</tt> presence.</p>
+    <p><tt>&lt;update/&gt;</tt> with a submitted form changes settings. To the room JID it takes a <tt>#roomconfig</tt> form with the room's settings: <tt>name</tt>, <tt>description</tt>, <tt>public</tt>, <tt>join-model</tt>, <tt>invite-create</tt>, <tt>guests</tt> (<tt>manage-room</tt> needed; setting <tt>guests</tt> to 0 removes the guests present), and the lobby's channel settings. To a channel JID it takes a <tt>#channelconfig</tt> form with the channel's: <tt>channel-name</tt>, <tt>position</tt>, <tt>category</tt>, <tt>privacy</tt> with <tt>hats</tt>, <tt>history</tt>, <tt>history-days</tt>, and <tt>slug</tt> for a rename (<tt>manage-channels</tt> needed, and to see the channel). With <tt>privacy</tt> <tt>hats</tt>, <tt>hats</tt> names every hat that sees the channel from then on; without <tt>hats</tt>, those that saw it still do. The mode of a channel or of the lobby cannot be changed: an update that adds or removes a mode in <tt>requires</tt>, or that names <tt>encryption</tt>, MUST be refused with <tt>&lt;not-acceptable/&gt;</tt>. A form naming nothing is <tt>&lt;bad-request/&gt;</tt>. The command <tt>urn:xmpp:mux-chat:0#update</tt> offers the current values.</p>
+    <p><tt>&lt;destroy/&gt;</tt> with an optional <tt>&lt;reason/&gt;</tt> to a channel removes it (<tt>manage-channels</tt>); to the room JID it destroys the room with every channel (owners only). The command <tt>urn:xmpp:mux-chat:0#delete</tt> asks for confirmation first. Sessions in a destroyed text channel receive the XEP-0045 <tt>&lt;destroy/&gt;</tt> presence, sessions in a renamed one the same with the new address as its alternate venue.</p>
     <example caption='Renaming a channel'><![CDATA[
 <iq type='set' to='verona.balcony@mux.example.org' id='u1'>
   <update xmlns='urn:xmpp:mux-chat:0'>
@@ -348,50 +407,146 @@
 <section1 topic='Joining' anchor='join'>
   <section2 topic='Join models' anchor='join-models'>
     <table caption='Join models'>
-      <tr><th>join-model</th><th>Who becomes a member</th><th>On the XEP-0045 face</th></tr>
+      <tr><th>join-model</th><th>Who becomes a member</th><th>On the XEP-0045 face of a clear lobby</th></tr>
       <tr><td><tt>open</tt></td><td>anyone not banned, on first join</td><td><tt>muc_open</tt>; a join is the room join</td></tr>
-      <tr><td><tt>knock</tt></td><td>whoever asks and is approved</td><td><tt>muc_membersonly</tt>; a join is <tt>&lt;registration-required/&gt;</tt>, the <tt>jabber:iq:register</tt> form is the request</td></tr>
-      <tr><td><tt>invite</tt></td><td>whoever presents a live token</td><td><tt>muc_membersonly</tt></td></tr>
-      <tr><td><tt>closed</tt></td><td>whoever an admin adds</td><td><tt>muc_membersonly</tt></td></tr>
+      <tr><td><tt>knock</tt></td><td>whoever asks and is approved</td><td><tt>muc_membersonly</tt>; a join is <tt>&lt;registration-required/&gt;</tt> and files the request; so does the <tt>jabber:iq:register</tt> form</td></tr>
+      <tr><td><tt>invite</tt></td><td>whoever presents a live token</td><td><tt>muc_membersonly</tt>; a join without a token is <tt>&lt;registration-required/&gt;</tt></td></tr>
+      <tr><td><tt>closed</tt></td><td>whoever an admin adds</td><td>as <tt>invite</tt></td></tr>
     </table>
-    <p>A token (<link url='#invites'>Invitations</link>) admits under every model but a ban. A member already is one: its join takes the subscriptions it asks for and uses no token.</p>
+    <p>An encrypted lobby is <tt>muc_membersonly</tt> with every join model; whoever may join by the model becomes a member by joining. A token (<link url='#invites'>Invitations</link>) admits under every model but not past a ban. A member already is one: its join takes the subscriptions it asks for and uses no token.</p>
   </section2>
   <section2 topic='The native join' anchor='join-native'>
-    <p>A client joins the <em>room</em>, not a channel, by an IQ to the room JID. It MAY name a nick (&xep0172;), a token, the channels it wants delivered to its bare JID (<link url='#subscriptions'>Subscriptions</link>) and its entity capabilities (<link url='#requires'>Channel requirements</link>). The result carries the nick the service kept, the occupant id, the member's permissions in the lobby (<link url='#perm-wire'>Hats and Permissions</link>), its subscriptions and, per subscribed channel, the archive's &xep0313; <tt>&lt;metadata/&gt;</tt> so the client knows where to catch up from.</p>
+    <p>A client joins the <em>room</em>, not a channel, by an IQ to the room JID. It MAY name a nick (&xep0172;), a token, the channels it wants delivered to its bare JID (<link url='#subscriptions'>Subscriptions</link>) and its entity capabilities (<link url='#requires'>Channel requirements</link>). The result carries the nick the service kept, the occupant id, the member's permissions in the lobby (<link url='#perm-wire'>Hats and Permissions</link>), its subscriptions and, per channel among them that it may read, the archive's &xep0313; <tt>&lt;metadata/&gt;</tt>, with a <tt>channel</tt> attribute naming the channel, so the client knows where to catch up from. <tt>&lt;joined/&gt;</tt> carries <tt>encryption='omemo'</tt> when the lobby is encrypted.</p>
     <example caption='Juliet joins with a token'><![CDATA[
 <iq type='set' to='verona@mux.example.org' id='j1'>
   <join xmlns='urn:xmpp:mux-chat:0'>
     <nick xmlns='http://jabber.org/protocol/nick'>Juliet</nick>
     <token>Zk3vQm9xT1bR4yW8nA2cEg</token>
-    <subscribe channel='verona.balcony@mux.example.org' level='mentions'/>
+    <subscribe channel='verona.square@mux.example.org' level='all'/>
   </join>
 </iq>
 
 <iq type='result' from='verona@mux.example.org' to='juliet@example.org/balcony' id='j1'>
-  <joined xmlns='urn:xmpp:mux-chat:0'>
+  <joined xmlns='urn:xmpp:mux-chat:0' encryption='omemo'>
     <nick xmlns='http://jabber.org/protocol/nick'>Juliet</nick>
     <occupant-id xmlns='urn:xmpp:occupant-id:0' id='dd72603dXh3o6qK2pL9sW1Yz'/>
     <permissions xmlns='urn:xmpp:mux-chat:perm:0' version='p-4' affiliation='member'
-                 allow='attach change-nick invite react read-history send send-polls view'/>
+                 allow='attach change-nick invite pin react read-history send send-polls view'>
+      <hat xmlns='urn:xmpp:hats:0' uri='https://mux.example.org/hats/3f2a9c1e7b4d8a60' title='Nurse'/>
+    </permissions>
     <subscriptions>
-      <subscription channel='verona@mux.example.org' level='all'/>
-      <subscription channel='verona.balcony@mux.example.org' level='mentions'/>
+      <subscription channel='verona@mux.example.org' level='all' origin='default'/>
+      <subscription channel='verona.square@mux.example.org' level='all' origin='explicit'/>
     </subscriptions>
     <metadata xmlns='urn:xmpp:mam:2' channel='verona@mux.example.org'>
       <start id='28482-98726-73623' timestamp='2026-11-01T10:00:00Z'/>
       <end id='09af3-cc343-b409f' timestamp='2026-11-23T09:12:41Z'/>
     </metadata>
-    <metadata xmlns='urn:xmpp:mam:2' channel='verona.balcony@mux.example.org'/>
+    <metadata xmlns='urn:xmpp:mam:2' channel='verona.square@mux.example.org'/>
   </joined>
 </iq>]]></example>
-    <p>The service MUST check in this order and answer the first failure: the target (<tt>&lt;item-not-found/&gt;</tt> with <tt>&lt;no-such-room xmlns='urn:xmpp:mux-chat:0'/&gt;</tt>; <tt>&lt;gone/&gt;</tt>; <tt>&lt;redirect/&gt;</tt>; a channel JID is <tt>&lt;bad-request/&gt;</tt>), elements only the service writes (<tt>&lt;not-acceptable/&gt;</tt>, see <link url='#rules'>Business Rules</link>), a ban of the JID or its domain (<tt>&lt;forbidden/&gt;</tt>, before any token), the token (<link url='#invites'>Invitations</link>), then the join model: <tt>open</tt> admits; <tt>knock</tt> files the request and answers <tt>&lt;registration-required/&gt;</tt> with <tt>&lt;approval-required xmlns='urn:xmpp:mux-chat:0'/&gt;</tt>; <tt>invite</tt> and <tt>closed</tt> answer <tt>&lt;not-authorized/&gt;</tt>. A nick another member holds is <tt>&lt;conflict/&gt;</tt>; nicks are compared after Unicode normalization, case folding and white-space folding. Without a nick the service uses the JID's localpart. A nick that is no valid resourcepart is <tt>&lt;not-acceptable/&gt;</tt>. A service SHOULD bound the number of requests waiting per room and answer <tt>&lt;resource-constraint/&gt;</tt> beyond it.</p>
-    <p>A knock waits until a member who may invite decides, by the command <tt>urn:xmpp:mux-chat:0#pending</tt> at the room JID: a form of type <tt>urn:xmpp:mux-chat:0#pending</tt> with the list-multi fields <tt>approve</tt> and <tt>decline</tt>, whose options are the waiting JIDs labelled with the nick and reason asked for. An approved requester becomes a member; it is not told, and its next join is a member's. A XEP-0045 affiliation change to <tt>member</tt> for the JID approves it too.</p>
-    <p>A member who may not invite can still send a XEP-0045 mediated invitation. The service relays it and files a knock that waits for the invitee's own word: its join (native or on the MUC face, answered <tt>&lt;registration-required/&gt;</tt> whatever the join model), its <tt>jabber:iq:register</tt> submission, or <tt>&lt;consent xmlns='urn:xmpp:mux-chat:0'/&gt;</tt> set to the room JID with an optional <tt>&lt;nick/&gt;</tt> and <tt>&lt;reason/&gt;</tt>. Only then do the approvers see it. A service MUST NOT put a JID before the approvers on a third party's word alone.</p>
+    <p>The service MUST check in this order and answer the first failure:</p>
+    <ol>
+      <li>the target: <tt>&lt;item-not-found/&gt;</tt> with <tt>&lt;no-such-room xmlns='urn:xmpp:mux-chat:0'/&gt;</tt>, <tt>&lt;gone/&gt;</tt> or <tt>&lt;redirect/&gt;</tt>; a channel JID is <tt>&lt;bad-request/&gt;</tt>;</li>
+      <li>elements only the service writes: <tt>&lt;not-acceptable/&gt;</tt> (<link url='#rules'>Business Rules</link>);</li>
+      <li>in a public room, a ban of the JID: <tt>&lt;forbidden/&gt;</tt>;</li>
+      <li>without a token, the join model: <tt>open</tt> admits; <tt>knock</tt> files the request and answers <tt>&lt;registration-required/&gt;</tt> with <tt>&lt;approval-required xmlns='urn:xmpp:mux-chat:0'/&gt;</tt>; <tt>invite</tt> and <tt>closed</tt> answer <tt>&lt;not-authorized/&gt;</tt>;</li>
+      <li>the token, when there is one (<link url='#invites'>Invitations</link>);</li>
+      <li>in a private room, a ban of the JID: <tt>&lt;forbidden/&gt;</tt>. A private room tells of a ban only here, to one who holds a live token or where the join model is <tt>open</tt>; a banned JID's request to join is answered as filed and is dropped. The ban may name someone who never knew of the room;</li>
+      <li>the nick: <tt>&lt;not-acceptable/&gt;</tt> when it is no valid resourcepart or out of bounds, <tt>&lt;conflict/&gt;</tt> when another member holds it. Nicks are compared after Unicode normalization, case folding and white-space folding. Without a nick the service uses the JID's localpart;</li>
+      <li>the channels subscribed to: <tt>&lt;item-not-found/&gt;</tt> for one the new member would not see, <tt>&lt;not-acceptable/&gt;</tt> for one the session cannot use (<link url='#requires'>Channel requirements</link>).</li>
+    </ol>
+    <p>A token MUST NOT be used up by a join that is refused. A service SHOULD bound the number of requests waiting per room and answer <tt>&lt;resource-constraint/&gt;</tt> beyond it.</p>
+    <p>A knock waits until a member who may invite decides, by the command <tt>urn:xmpp:mux-chat:0#pending</tt> at the room JID: a form of type <tt>urn:xmpp:mux-chat:0#pending</tt> with the list-multi fields <tt>approve</tt> and <tt>decline</tt>, whose options are the waiting JIDs labeled with the nick and reason asked for. An approved requester becomes a member; it is not told, and its next join is a member's. A XEP-0045 affiliation change to <tt>member</tt> for the JID approves it too.</p>
+    <p>A XEP-0045 mediated invitation by a member who may invite makes the invitee a member of a room that is not <tt>open</tt>. One by a member who may not is relayed, and the service files a knock that waits for the invitee's own word: its join (native or on the MUC face, answered <tt>&lt;registration-required/&gt;</tt> whatever the join model), its <tt>jabber:iq:register</tt> submission, or <tt>&lt;consent xmlns='urn:xmpp:mux-chat:0'/&gt;</tt> set to the room JID with an optional <tt>&lt;nick/&gt;</tt> and <tt>&lt;reason/&gt;</tt>. Only then do the approvers see it. A service MUST NOT put a JID before the approvers on a third party's word alone.</p>
     <p>The join is archived in the lobby as a <tt>joined</tt> event (<link url='#messages-events'>Membership events</link>).</p>
   </section2>
   <section2 topic='Leaving and subscriptions' anchor='subscriptions'>
     <p><tt>&lt;leave xmlns='urn:xmpp:mux-chat:0'/&gt;</tt> set to the room JID ends the membership; the room's only owner gets <tt>&lt;not-allowed/&gt;</tt>. The member's row stays as a tombstone (occupant id to last nick) so history keeps its names.</p>
-    <p>A subscription is per member and channel, at one of four levels: <tt>all</tt> (every message, subject change, affiliation change and system event), <tt>mentions</tt> (only messages that mention the member), <tt>none</tt>, and <tt>presence</tt> (as <tt>all</tt>, with occupant presence for a client that wants a live occupant list). The lobby is subscribed <tt>all</tt> by a native join and <tt>none</tt> by a MUC join. <tt>&lt;update-subscription/&gt;</tt> with one or more <tt>&lt;subscribe channel='…' level='…'/&gt;</tt> children changes levels and answers the full <tt>&lt;subscriptions/&gt;</tt>. A channel of another room or one the member cannot see is <tt>&lt;item-not-found/&gt;</tt>. How a subscription is delivered is in <link url='#messages-passive'>Passive delivery</link>.</p>
+    <p>A subscription is per member and channel, at one of three levels: <tt>all</tt> (every message, subject change, affiliation change and system event), <tt>mentions</tt> (only messages that mention the member) and <tt>none</tt> (nothing, not even a mention). <tt>&lt;update-subscription/&gt;</tt> with one or more <tt>&lt;subscribe channel='…' level='…'/&gt;</tt> children changes levels and answers the full <tt>&lt;subscriptions/&gt;</tt>; the level <tt>default</tt> drops the member's own choice in that channel and hands it back to the room's rules and the default, and is <tt>&lt;not-acceptable/&gt;</tt> on a channel neither reaches. A channel of another room or one the member cannot see is <tt>&lt;item-not-found/&gt;</tt>. How a subscription is delivered is in <link url='#messages-passive'>Passive delivery</link>.</p>
+    <p>Each <tt>&lt;subscription/&gt;</tt> the service shows carries <tt>origin</tt>: <tt>explicit</tt> for a level the member chose (a <tt>&lt;subscribe/&gt;</tt> of its join or of <tt>&lt;update-subscription/&gt;</tt>, a subscribe or unsubscribe of passive delivery), <tt>default</tt> for one nobody chose; a default set by a rule also carries <tt>hat</tt>, the rule's hat, so a client can say where it came from. A member reads its own subscriptions in a room with <tt>&lt;subscriptions xmlns='urn:xmpp:mux-chat:0'/&gt;</tt> (iq get to the room JID).</p>
+    <p><em>The default.</em> A member who chose nothing, in a channel no rule reaches, is at <tt>all</tt> in the lobby of a room it joined natively, and at <tt>mentions</tt> in the lobby of a room it joined with a XEP-0045 client and in every other text channel it sees, one created later included. <tt>&lt;subscriptions/&gt;</tt> lists these channels with origin <tt>default</tt> and no <tt>hat</tt>; <tt>&lt;joined/&gt;</tt> MUST NOT, but for the lobby, since a client joins the channels it finds there. A guest is subscribed to nothing.</p>
+  </section2>
+  <section2 topic='Default subscriptions' anchor='default-subscriptions'>
+    <p>OPTIONAL: a room MAY keep an ordered list of rules that subscribe its members to its text channels: a support desk subscribes everyone wearing the <tt>support</tt> hat to every channel of the category <tt>Tickets</tt>, without each supporter having to subscribe to each new ticket. A rule is a hat URI (the built-in <tt>everyone</tt> hat for every member), a category (absent: every channel) and a level (<tt>all</tt>, <tt>mentions</tt> or <tt>none</tt>). A service that supports rules advertises <tt>urn:xmpp:mux-chat:0#default-subscriptions</tt> on itself and on its rooms.</p>
+    <p>For a member and a text channel the service considers the rules whose hat the member wears, by assignment or by its affiliation, and whose category is absent or the channel's. The most specific one wins: a rule naming a hat and a category, then one naming a hat, then one naming <tt>everyone</tt> and a category, then one naming <tt>everyone</tt>; of two equally specific rules (two hats the member wears) the first in the list wins. The member's own choice (origin <tt>explicit</tt>) always wins over every rule: the service MUST NOT change or remove an explicit subscription because of a rule, and removing a rule MUST NOT touch one. A rule's result is a subscription like any other, with origin <tt>default</tt>: it is delivered as <link url='#messages-passive'>Passive delivery</link> says and listed there, and so reaches offline members and their push services. With no rule left, the default counts again.</p>
+    <p>In an encrypted channel the service cannot read a mention inside the encryption, so a subscription at <tt>mentions</tt> delivers next to nothing there. A rule at <tt>mentions</tt> therefore gives <tt>all</tt> in an encrypted channel; the rule itself reads as it was written.</p>
+    <p>The service works the defaults out again when a channel is created or its category or privacy changes, when a member gains or loses a hat (or the room's permissions change otherwise), when a member joins the room, and when the rules change. Rules give nothing to guests, to channels the member cannot see, to channels whose requirements a client must meet (<link url='#requires'>Channel requirements</link>: a client subscribes to those itself, so the service knows it can use them), and to channels that are not text channels. A member whose subscriptions moved because of the rules (not because of its own request) receives a <tt>headline</tt> message from the room JID carrying the changed <tt>&lt;subscription/&gt;</tt> elements; one that went is shown at the level that counts now.</p>
+    <p>Members who see the lobby read the rules with an iq get of <tt>&lt;default-subscriptions/&gt;</tt> at the room JID. A member holding <tt>manage-channels</tt> or <tt>manage-room</tt> replaces the whole list with an iq set; the answer is the new list. The list carries a version <tt>d-N</tt>; a set naming a version that is not the current one is <tt>&lt;conflict/&gt;</tt>, a set without one replaces whatever is there. A hat the room does not have is <tt>&lt;item-not-found/&gt;</tt>, the guest hat <tt>&lt;not-acceptable/&gt;</tt>, an unknown level or one hat named twice for the same category <tt>&lt;bad-request/&gt;</tt>; a service MAY bound the number of rules (<tt>&lt;resource-constraint/&gt;</tt>). A destroyed hat's rules go with it.</p>
+    <example caption='The desk&apos;s admin subscribes support to every ticket'><![CDATA[
+<iq type='set' to='desk@mux.example.org' id='ds1'>
+  <default-subscriptions xmlns='urn:xmpp:mux-chat:0' version='d-1'>
+    <rule hat='https://mux.example.org/hats/3f2a9c0e7b1d5a44' category='Tickets' level='all'/>
+    <rule hat='urn:xmpp:mux-chat:hat:everyone' category='Tickets' level='none'/>
+  </default-subscriptions>
+</iq>
+
+<iq type='result' from='desk@mux.example.org' to='admin@example.org/desk' id='ds1'>
+  <default-subscriptions xmlns='urn:xmpp:mux-chat:0' version='d-2'>
+    <rule hat='https://mux.example.org/hats/3f2a9c0e7b1d5a44' category='Tickets' level='all'/>
+    <rule hat='urn:xmpp:mux-chat:hat:everyone' category='Tickets' level='none'/>
+  </default-subscriptions>
+</iq>]]></example>
+    <example caption='A new ticket channel: a supporter hears of its default subscription'><![CDATA[
+<message type='headline' from='desk@mux.example.org' to='nurse@example.org' id='ds2'>
+  <subscriptions xmlns='urn:xmpp:mux-chat:0'>
+    <subscription channel='desk.t-1042@mux.example.org' level='all' origin='default'
+                  hat='https://mux.example.org/hats/3f2a9c0e7b1d5a44'/>
+  </subscriptions>
+</message>]]></example>
+    <example caption='The supporter mutes the ticket, later hands it back to the rules'><![CDATA[
+<iq type='set' to='desk@mux.example.org' id='ds3'>
+  <update-subscription xmlns='urn:xmpp:mux-chat:0'>
+    <subscribe channel='desk.t-1042@mux.example.org' level='none'/>
+  </update-subscription>
+</iq>
+
+<iq type='result' from='desk@mux.example.org' to='nurse@example.org/phone' id='ds3'>
+  <subscriptions xmlns='urn:xmpp:mux-chat:0'>
+    <subscription channel='desk@mux.example.org' level='all' origin='default'/>
+    <subscription channel='desk.t-1042@mux.example.org' level='none' origin='explicit'/>
+  </subscriptions>
+</iq>
+
+<iq type='set' to='desk@mux.example.org' id='ds4'>
+  <update-subscription xmlns='urn:xmpp:mux-chat:0'>
+    <subscribe channel='desk.t-1042@mux.example.org' level='default'/>
+  </update-subscription>
+</iq>
+
+<iq type='result' from='desk@mux.example.org' to='nurse@example.org/phone' id='ds4'>
+  <subscriptions xmlns='urn:xmpp:mux-chat:0'>
+    <subscription channel='desk@mux.example.org' level='all' origin='default'/>
+    <subscription channel='desk.t-1042@mux.example.org' level='all' origin='default'
+                  hat='https://mux.example.org/hats/3f2a9c0e7b1d5a44'/>
+  </subscriptions>
+</iq>]]></example>
+    <p>A rule changes what reaches a member, never what the member may do: it grants no permission, and a member still receives only what it may read. Rules apply to members who joined with a XEP-0045 client too; a client that does not know the wrappers of passive delivery ignores them, and its user opts out from any client that does.</p>
+  </section2>
+  <section2 topic='The end of a membership' anchor='ended'>
+    <p>A member who is removed or banned, whose room is destroyed, or who left on one of its devices is told by the room once, in a <tt>headline</tt> message to its bare JID with the <tt>&lt;item/&gt;</tt> and <tt>&lt;destroy/&gt;</tt> of &xep0045;, wherever its devices are. The occupants of a channel are told by presence as well, in either order; a client acts once on the two. <tt>&lt;reason/&gt;</tt> is there when one was given; who did it is not said, but a member that left by itself is its own <tt>&lt;actor/&gt;</tt>, which tells its other devices a leave from a removal.</p>
+    <example caption='Tybalt is banned; a room is destroyed; Juliet left on another device'><![CDATA[
+<message type='headline' from='verona@mux.example.org' to='tybalt@example.org' id='ended-1'>
+  <x xmlns='http://jabber.org/protocol/muc#user'>
+    <item affiliation='outcast' role='none' jid='tybalt@example.org'><reason>Brawling</reason></item>
+  </x>
+</message>
+
+<message type='headline' from='capulet@mux.example.org' to='tybalt@example.org' id='ended-2'>
+  <x xmlns='http://jabber.org/protocol/muc#user'>
+    <item affiliation='none' role='none' jid='tybalt@example.org'/>
+    <destroy jid='verona@mux.example.org'><reason>We moved</reason></destroy>
+  </x>
+</message>
+
+<message type='headline' from='verona@mux.example.org' to='juliet@example.org' id='ended-3'>
+  <x xmlns='http://jabber.org/protocol/muc#user'>
+    <item affiliation='none' role='none' jid='juliet@example.org'>
+      <actor jid='juliet@example.org'/>
+    </item>
+  </x>
+</message>]]></example>
+    <p>The service MUST NOT send it to a JID that was no member, since it names the room. A headline is not stored for a device that is offline: a client asks the room for its <link url='#perm-wire'>own permissions</link> when it connects, and SHOULD ask again before it acts on a headline that may have waited in a queue. Losing sight of every channel ends no membership.</p>
   </section2>
   <section2 topic='Guests' anchor='guests'>
     <p>A guest is a session admitted without membership, for a room that wants a link anyone can follow: a meeting, a public event. A client asks to be a guest by putting an empty <tt>&lt;guest/&gt;</tt> of this namespace in its <tt>&lt;join/&gt;</tt>. A service MAY also treat sessions it knows to be anonymous logins (SASL ANONYMOUS, &rfc4505;) as guests whatever their join says; how it knows is a deployment matter. A member's <tt>&lt;guest/&gt;</tt> is ignored.</p>
@@ -404,7 +559,7 @@
   </join>
 </iq>
 
-<iq type='result' from='standup@mux.example.org' to='4719283746501928@example.org/web' id='g1'>
+<iq type='result' from='standup@mux.example.org' to='guest-4719283746501928@example.org/web' id='g1'>
   <joined xmlns='urn:xmpp:mux-chat:0'>
     <nick xmlns='http://jabber.org/protocol/nick'>Visitor</nick>
     <occupant-id xmlns='urn:xmpp:occupant-id:0' id='5f1c9a2bXq7m4nZ8pL3sT6Wv'/>
@@ -412,54 +567,127 @@
     <permissions xmlns='urn:xmpp:mux-chat:perm:0' version='p-1' affiliation='none'
                  allow='change-nick react send view'/>
     <subscriptions>
-      <subscription channel='standup@mux.example.org' level='none'/>
+      <subscription channel='standup@mux.example.org' level='none' origin='default'/>
     </subscriptions>
   </joined>
 </iq>]]></example>
     <ul>
-      <li>A guest enters a room whose <tt>guests</tt> setting is 1 (else <tt>&lt;forbidden/&gt;</tt>) with a token, or an <tt>open</tt> room without one; a <tt>knock</tt> room without a token is <tt>&lt;not-allowed/&gt;</tt> (guests do not knock; nothing is filed), <tt>invite</tt> and <tt>closed</tt> are <tt>&lt;not-authorized/&gt;</tt>. The ban, the nick and the token are checked as for anyone; a token's <tt>grant</tt> and hats are not taken.</li>
-      <li>A guest wears the built-in hat <tt>guest</tt> alone, with affiliation <tt>none</tt>; it MUST NOT be given an affiliation, another hat or the right to invite. On the XEP-0045 face it is role <tt>participant</tt> (<tt>visitor</tt> without <tt>send</tt>), affiliation <tt>none</tt>, and absent from the affiliation lists.</li>
-      <li>A guest is never a persistent member: its row goes at its <tt>&lt;leave/&gt;</tt>, at a removal or a ban, and once it is present nowhere in the room; a service SHOULD sweep guests that have been absent for a few minutes. Its subscriptions deliver nothing (its levels are kept at <tt>none</tt>); it reads no archive older than its join, whatever the channel's <tt>history</tt>.</li>
-      <li><tt>&lt;guest/&gt;</tt> marks a guest in <tt>&lt;joined/&gt;</tt>, in its <tt>&lt;participant/&gt;</tt> entry and in its archived events, so clients can show it.</li>
+      <li>A guest enters a room whose <tt>guests</tt> setting is 1 (else <tt>&lt;forbidden/&gt;</tt>) with a token, or an <tt>open</tt> room without one; a <tt>knock</tt> room without a token is <tt>&lt;not-allowed/&gt;</tt> (guests do not knock; nothing is filed), <tt>invite</tt> and <tt>closed</tt> are <tt>&lt;not-authorized/&gt;</tt>. The ban, the nick and the token are checked as for anyone; a token's <tt>grant</tt> and hats are not taken. A guest that left MAY come back with the link it used while the link is live, which spends no second use.</li>
+      <li>A guest wears the built-in hat <tt>guest</tt> alone, with affiliation <tt>none</tt>; it MUST NOT be given an affiliation, another hat or the right to invite (<tt>&lt;not-allowed/&gt;</tt>). On the XEP-0045 face of a clear channel it is role <tt>participant</tt> (<tt>visitor</tt> without <tt>send</tt>), affiliation <tt>none</tt>, and absent from the affiliation lists; in an encrypted channel it is shown as a <tt>member</tt>, as every occupant there is.</li>
+      <li>A guest is never a persistent member: its row goes at its <tt>&lt;leave/&gt;</tt>, at a removal or a ban, and once it is present nowhere in the room; a service SHOULD sweep guests that have been absent for a few minutes. What was denied to its JID by an overwrite outlives the row, so a muted guest that comes back is still muted. Its subscriptions deliver nothing (its levels are kept at <tt>none</tt>); it reads no archive older than its join, whatever the channel's <tt>history</tt>.</li>
+      <li><tt>&lt;guest/&gt;</tt> marks a guest in <tt>&lt;joined/&gt;</tt>, in its <tt>&lt;participant/&gt;</tt> entry, in its archived events, and in the <tt>&lt;item/&gt;</tt> that names it in an encrypted channel (<link url='#e2ee-channels'>Encrypted channels</link>), so clients can show it.</li>
+      <li>A guest sees the members by nick and occupant id. The service MUST NOT show it a member's real JID, with one exception: in an encrypted channel it may see, a guest that has an account is shown the JIDs as a member is, since its encryption needs them. The channel's <tt>guest-jids</tt> says so. An anonymous login has no encryption identity: it is never shown a JID, and its join of an encrypted channel MUST be refused with <tt>&lt;not-acceptable/&gt;</tt> and <tt>&lt;requires/&gt;</tt> naming <tt>urn:xmpp:omemo:2</tt>.</li>
     </ul>
     <p>Self-declaration is safe because the guest hat holds less than <tt>everyone</tt> in every scope and the evaluation keeps it so (<link url='#perm-eval'>Evaluation</link>): a user who declares itself a guest only loses rights, and one that does not declare gets what any stranger with an account gets.</p>
   </section2>
   <section2 topic='The XEP-0045 face' anchor='muc-face'>
     <p>Every text channel is a &xep0045; room to any client. The service MUST implement the following of it; the rest of XEP-0045 it MAY implement and SHOULD NOT contradict.</p>
     <ul>
-      <li>disco#info: identity <tt>conference/text</tt> whose name equals <tt>muc#roomconfig_roomname</tt>; the features <tt>http://jabber.org/protocol/muc</tt>, <tt>http://jabber.org/protocol/muc#stable_id</tt>, <tt>http://jabber.org/protocol/muc#self-ping-optimization</tt>, <tt>urn:xmpp:occupant-id:0</tt>, <tt>urn:xmpp:sid:0</tt>, <tt>urn:xmpp:mam:2</tt>, <tt>urn:xmpp:mam:2#extended</tt>, <tt>urn:xmpp:message-moderate:1</tt>, <tt>urn:xmpp:message-retract:1</tt>, <tt>urn:xmpp:message-retract:1#tombstone</tt>, <tt>urn:xmpp:muc:affiliations:1</tt>, <tt>urn:xmpp:hats:0</tt>, <tt>urn:xmpp:muc-token-invite:0</tt>, <tt>muc_persistent</tt>, <tt>muc_unsecured</tt>, and one of each pair <tt>muc_public</tt>/<tt>muc_hidden</tt>, <tt>muc_open</tt>/<tt>muc_membersonly</tt>, <tt>muc_moderated</tt>/<tt>muc_unmoderated</tt>, <tt>muc_semianonymous</tt>/<tt>muc_nonanonymous</tt> as the <link url='#perm-legacy'>projection</link> says; the <tt>muc#roominfo</tt> form; status code 104 on any change of it. Apart from <tt>muc#roominfo_occupants</tt> the answer MUST be the same for every requester, so caches by &xep0390; hold.</li>
-      <li>Join by presence to <tt>channel/nick</tt>: <tt>&lt;history/&gt;</tt> honoured, then the occupants' presences, the self-presence with status 110 (and 210 when the nick was rewritten to the member's), the history from the archive, the subject message even when empty, then live traffic. The client's presence <tt>id</tt> is echoed on the self-presence and on a join error. Error conditions are XEP-0045's, each with <tt>&lt;x xmlns='http://jabber.org/protocol/muc'/&gt;</tt> and <tt>by</tt> on the error.</li>
-      <li>A join by a non-member of an <tt>open</tt> room is the room join: the JID becomes a member and the <tt>joined</tt> event is archived. A join by a non-member of any other room is <tt>&lt;registration-required/&gt;</tt> in a <tt>knock</tt> room and <tt>&lt;not-authorized/&gt;</tt> otherwise, unless <tt>&lt;password/&gt;</tt> carries a live token, which is redeemed as in the native join (a guest's, as a guest). An <tt>unavailable</tt> presence ends the session, never the membership.</li>
-      <li>In a <tt>knock</tt> room the feature <tt>jabber:iq:register</tt> is advertised: <tt>get</tt> returns the <tt>muc#register</tt> form with <tt>muc#register_roomnick</tt> and <tt>muc#register_faqentry</tt> (the reason), a submission is the knock, <tt>&lt;remove/&gt;</tt> is the leave.</li>
-      <li>Every message, presence and archive result carries the sender's <tt>&lt;occupant-id/&gt;</tt>, every relayed message its <tt>&lt;nick xmlns='http://jabber.org/protocol/nick'/&gt;</tt> and a <tt>&lt;stanza-id by='channel'/&gt;</tt>; the client's <tt>id</tt> is kept.</li>
-      <li><tt>muc#admin</tt> and <tt>muc#owner</tt> read and write the <link url='#perm-legacy'>projection</link>. &xep0410; is answered by the service. Only &xep0199; pings are forwarded to occupants.</li>
-      <li>The channel MUST NOT be created by presence, locked, password-protected as an access model, fully anonymous, publicly logged (status 170/171) or destroyed when empty.</li>
-      <li>A channel with requirements has no XEP-0045 face (<link url='#requires'>below</link>).</li>
+      <li>disco#info: identity <tt>conference/text</tt> whose name equals <tt>muc#roomconfig_roomname</tt>; the features <tt>http://jabber.org/protocol/muc</tt>, <tt>http://jabber.org/protocol/muc#stable_id</tt>, <tt>http://jabber.org/protocol/muc#self-ping-optimization</tt>, <tt>urn:xmpp:occupant-id:0</tt>, <tt>urn:xmpp:sid:0</tt>, <tt>urn:xmpp:mam:2</tt>, <tt>urn:xmpp:mam:2#extended</tt>, <tt>urn:xmpp:message-moderate:1</tt>, <tt>urn:xmpp:message-retract:1</tt>, <tt>urn:xmpp:message-retract:1#tombstone</tt>, <tt>urn:xmpp:muc:affiliations:1</tt>, <tt>urn:xmpp:hats:0</tt>, <tt>urn:xmpp:mentions:0</tt>, <tt>urn:xmpp:muc-token-invite:0</tt>, <tt>muc_persistent</tt>, <tt>muc_unsecured</tt>, and one of each pair <tt>muc_public</tt>/<tt>muc_hidden</tt>, <tt>muc_open</tt>/<tt>muc_membersonly</tt>, <tt>muc_moderated</tt>/<tt>muc_unmoderated</tt>, <tt>muc_semianonymous</tt>/<tt>muc_nonanonymous</tt> as the <link url='#perm-legacy'>projection</link> and the channel's <link url='#e2ee'>mode</link> say; the <tt>muc#roominfo</tt> form; status code 104 on any change of it. Apart from its counts (of occupants, members and channels) the answer MUST be the same for every requester that gets one, so caches by &xep0390; hold.</li>
+      <li>Join by presence to <tt>channel/nick</tt>: <tt>&lt;history/&gt;</tt> honored, then the occupants' presences, the self-presence with status 110 (and 100 when the channel shows real JIDs, 210 when the nick was rewritten to the member's), the history from the archive, the subject message even when empty, then live traffic. The client's presence <tt>id</tt> is echoed on the self-presence and on a join error. Error conditions are XEP-0045's, each with <tt>&lt;x xmlns='http://jabber.org/protocol/muc'/&gt;</tt> and <tt>by</tt> on the error.</li>
+      <li>A join by a non-member of an <tt>open</tt> room is the room join: the JID becomes a member and the <tt>joined</tt> event is archived. A join by a non-member of any other room is <tt>&lt;registration-required/&gt;</tt>, unless <tt>&lt;password/&gt;</tt> carries a token, which is checked and redeemed as in the native join (a guest's, as a guest). A join of a channel that the member does not see is <tt>&lt;item-not-found/&gt;</tt>. An <tt>unavailable</tt> presence ends the session, never the membership.</li>
+      <li>In a <tt>knock</tt> room the feature <tt>jabber:iq:register</tt> (&xep0077;) is advertised: <tt>get</tt> returns the <tt>muc#register</tt> form with <tt>muc#register_roomnick</tt> and <tt>muc#register_faqentry</tt> (the reason), a submission is the knock. <tt>&lt;remove/&gt;</tt> is the leave in every room.</li>
+      <li>Every message, presence and archive result carries the sender's <tt>&lt;occupant-id/&gt;</tt>, every relayed message with a body its <tt>&lt;nick xmlns='http://jabber.org/protocol/nick'/&gt;</tt>, every archived one a <tt>&lt;stanza-id by='channel'/&gt;</tt>; the client's <tt>id</tt> is kept.</li>
+      <li><tt>muc#admin</tt> and <tt>muc#owner</tt> read and write the <link url='#perm-legacy'>projection</link>. &xep0410; is answered by the service.</li>
+      <li>The channel MUST NOT be password-protected as an access model, fully anonymous, publicly logged (status 170/171) or destroyed when empty.</li>
+      <li>A channel whose requirements are more than a mode has no XEP-0045 face (<link url='#requires'>below</link>).</li>
     </ul>
-    <p>The nick is room-wide: a MUC join under another nick is answered with the member's nick, and the self-presence SHOULD carry status 210; a MUC nick change changes the member's nick in every channel. Occupant presence is sent only for members with a session somewhere in the room; a service MAY send a legacy client a subset above a threshold it chooses. Members without a session do not appear as occupants but may post; their messages arrive <tt>from='channel/nick'</tt> with an <tt>&lt;occupant-id/&gt;</tt>, which every MAM-capable client renders already.</p>
+    <p>The nick is room-wide: a MUC join under another nick is answered with the member's nick, and the self-presence SHOULD carry status 210; a MUC nick change changes the member's nick in every channel. Occupant presence is sent only for members with a session somewhere in the room; a service MAY send a subset above a threshold it chooses. Members without a session do not appear as occupants but may post; their messages arrive <tt>from='channel/nick'</tt> with an <tt>&lt;occupant-id/&gt;</tt>.</p>
   </section2>
   <section2 topic='Channel requirements' anchor='requires'>
-    <p>A channel declares what a client needs to take part: <tt>requires</tt>, a list of &xep0030; feature vars, in its <tt>urn:xmpp:mux-chat:0#channel</tt> form, its creation and configuration forms and its item in the channel node. Absent or empty, the channel is a plain XEP-0045 channel any client may join. A channel with requirements has no XEP-0045 face: it MUST be absent from the service's disco#items, and a MUC join presence to it MUST be answered <tt>&lt;not-acceptable/&gt;</tt>. The first use is an end-to-end encrypted channel whose protocol a client must speak; the examples use the placeholder <tt>urn:xmpp:mls:1</tt> for such a feature, which this document does not define.</p>
-    <p>The service reads a session's entity capabilities, &xep0115; or &xep0390;, from the <tt>&lt;c/&gt;</tt> element in the native <tt>&lt;join/&gt;</tt> or in the MUC join presence, resolves the hash by disco#info to the client once and caches the features by hash; a session that sent no <tt>&lt;c/&gt;</tt> is asked by disco#info once. A subscribe to, a message to, or a voice join of a channel the session cannot use MUST be refused <tt>&lt;not-acceptable/&gt;</tt> with a <tt>&lt;requires/&gt;</tt> listing the features it lacks and a text, per session: another device of the same member with the features is admitted. Reading the archive is not gated.</p>
-    <example caption='A session without the feature subscribes to the vault'><![CDATA[
-<iq type='error' from='verona.vault@mux.example.org' to='juliet@example.org/balcony' id='q1'>
+    <p><tt>requires</tt> is a list of &xep0030; feature vars in a channel's <tt>urn:xmpp:mux-chat:0#channel</tt> form, its creation form and its item in the channel node. This document defines one value, <tt>urn:xmpp:mux-chat:clear:0</tt>, which names a mode (<link url='#e2ee-clear'>Clear channels</link>) and asks nothing of a client. Any other value is a feature a client needs to take part, defined by the document that defines the feature: another end-to-end encryption, for instance. The rest of this section is OPTIONAL for a service that offers no such value. A client that finds a value it does not know MUST NOT write to the channel, and SHOULD show it as one it cannot use.</p>
+    <p>Unless the document that defines the value says otherwise, a channel with such a requirement has no XEP-0045 face: it MUST be absent from the service's disco#items, and a MUC join presence to it MUST be answered <tt>&lt;not-acceptable/&gt;</tt>. The service reads a session's entity capabilities, &xep0115; or &xep0390;, from the <tt>&lt;c/&gt;</tt> element in the native <tt>&lt;join/&gt;</tt> or in a MUC join presence, resolves the hash by disco#info to the client once and caches the features by hash; a session that sent no <tt>&lt;c/&gt;</tt> is asked by disco#info. A subscribe to, a message to, or a call in a channel the session cannot use MUST be refused <tt>&lt;not-acceptable/&gt;</tt> with a <tt>&lt;requires/&gt;</tt> listing the features it lacks and a text, per session: another device of the same member with the features is admitted. Reading the archive is not gated. The example uses the placeholder <tt>urn:example:group-encryption:0</tt>.</p>
+    <example caption='A session without the feature subscribes to such a channel'><![CDATA[
+<iq type='set' to='verona.vault@mux.example.org' id='q1'>
   <subscribe xmlns='urn:xmpp:mucsub:0' nick='Juliet'>
     <event node='urn:xmpp:mucsub:nodes:messages'/>
   </subscribe>
+</iq>
+
+<iq type='error' from='verona.vault@mux.example.org' to='juliet@example.org/balcony' id='q1'>
   <error type='cancel' by='verona.vault@mux.example.org'>
     <not-acceptable xmlns='urn:ietf:params:xml:ns:xmpp-stanzas'/>
+    <text xmlns='urn:ietf:params:xml:ns:xmpp-stanzas'>This channel needs an app with group encryption</text>
     <requires xmlns='urn:xmpp:mux-chat:0'>
-      <feature var='urn:xmpp:mls:1'/>
+      <feature var='urn:example:group-encryption:0'/>
     </requires>
-    <text xmlns='urn:ietf:params:xml:ns:xmpp-stanzas'>This channel needs a client with urn:xmpp:mls:1</text>
   </error>
 </iq>]]></example>
   </section2>
 </section1>
 
+<section1 topic='End-to-End Encryption' anchor='e2ee'>
+  <section2 topic='Modes' anchor='e2ee-modes'>
+    <p>A text channel is <em>encrypted</em> or <em>clear</em>. The mode is chosen when the channel is created and never changes; there is one per channel, so that everyone who may read its archive can.</p>
+    <table caption='The modes, and what says so'>
+      <tr><th>Channel</th><th>Encrypted</th><th>Clear</th></tr>
+      <tr><td>the lobby</td><td><tt>encryption</tt> = <tt>omemo</tt> in the room's <tt>#channel</tt> form, in its item's <tt>&lt;channel/&gt;</tt>, in <tt>&lt;created/&gt;</tt> and in <tt>&lt;joined/&gt;</tt></td><td>none of these (or <tt>none</tt>)</td></tr>
+      <tr><td>any other channel</td><td><tt>requires</tt> is empty or absent</td><td><tt>requires</tt> names <tt>urn:xmpp:mux-chat:clear:0</tt></td></tr>
+    </table>
+    <p>The service holds no key and reads no encrypted payload. A channel of another kind follows the rules of the document that defines the kind; <tt>urn:xmpp:mux-chat:clear:0</tt> is for text channels alone.</p>
+  </section2>
+  <section2 topic='Encrypted channels' anchor='e2ee-channels'>
+    <p>An encrypted channel is a members-only, non-anonymous XEP-0045 room in which clients encrypt with &xep0384;, as they do in any such room; a XEP-0045 client that knows nothing of this document takes part unchanged. The service does what that needs:</p>
+    <ul>
+      <li><em>Disco.</em> <tt>muc_membersonly</tt> and <tt>muc_nonanonymous</tt>, whatever the join model. A submission of the <tt>muc#owner</tt> form that would change either MUST be refused as a whole with <tt>&lt;not-acceptable/&gt;</tt>.</li>
+      <li><em>Presence.</em> Every occupant is shown every other occupant's real JID in <tt>&lt;item jid='…'/&gt;</tt>, whether it holds <tt>view-jids</tt> or not; the self-presence carries status 100. Whoever sees the channel has at least the affiliation <tt>member</tt> there.</li>
+      <li><em>Member lists.</em> An iq get of the <tt>owner</tt>, <tt>admin</tt> or <tt>member</tt> list by <tt>muc#admin</tt>, from any member who sees the channel, MUST answer every bare JID that may see the channel, online or offline, by the room's hats and the channel's privacy and overwrites. The <tt>outcast</tt> list is for holders of <tt>view-jids</tt> or <tt>ban</tt>.</li>
+      <li><em>Changes.</em> When who sees the channel changes (a join or leave of the room, a removal or ban, an affiliation, a hat, the privacy or an overwrite, one that lapses included), the service MUST send each change to the channel's sessions, and to its subscribers at <tt>all</tt>, as the XEP-0045 affiliation change message below; <tt>affiliation='none'</tt> when the JID sees the channel no more. An occupant who lost sight of it is put out with status 321, 301 for a ban, 307 for a kick. A client adds the JID's devices to its recipients, or removes them, on it.</li>
+      <li><em>The sender's JID.</em> Every copy of a message that leaves the service, live, from the archive and by passive delivery, names its sender's bare JID in a <tt>muc#user</tt> <tt>&lt;item/&gt;</tt> to those who are shown JIDs, so a client that was not present picks the right session keys. The service takes it from the occupant id the message was stored with, never from the nick, and MUST remove what a client wrote of <tt>muc#user</tt> in a message.</li>
+      <li><em>Guests</em> are marked with <tt>&lt;guest xmlns='urn:xmpp:mux-chat:0'/&gt;</tt> as a child of the <tt>&lt;item/&gt;</tt> in all of these.</li>
+    </ul>
+    <example caption='Benvolio may see the balcony from now on'><![CDATA[
+<message from='verona.balcony@mux.example.org' to='juliet@example.org/balcony' id='aff-1'>
+  <x xmlns='http://jabber.org/protocol/muc#user'>
+    <item affiliation='member' jid='benvolio@example.org'/>
+  </x>
+</message>]]></example>
+    <p><em>Content in the clear is refused, never dropped.</em> The service MUST refuse a groupchat message with a non-empty <tt>&lt;body/&gt;</tt> that carries no <tt>&lt;encrypted/&gt;</tt> element of XEP-0384 (<tt>urn:xmpp:omemo:2</tt>, or <tt>eu.siacs.conversations.axolotl</tt> of its earlier versions, which deployed clients use), and SHOULD refuse any other groupchat message without one that holds an element not listed here:</p>
+    <ul>
+      <li>chat states (&xep0085;), receipts (&xep0184;) and chat markers (&xep0333;);</li>
+      <li>reactions (&xep0444;) and retractions (&xep0424;) with their fallback body;</li>
+      <li>a subject alone in its message, which XEP-0045 has the service read;</li>
+      <li>call invitations and their answers (&xep0482;, &xep0353;, &xep0272;), and the timer of &xep0466;;</li>
+      <li>what goes beside these and says nothing by itself: <tt>&lt;thread/&gt;</tt>, an empty <tt>&lt;body/&gt;</tt>, processing hints (&xep0334;), stanza and origin ids, occupant ids, nicks, delays, <tt>&lt;private/&gt;</tt> of &xep0280;, and the marks of &xep0308;, &xep0380;, &xep0428; and &xep0461;.</li>
+    </ul>
+    <p>The error is <tt>&lt;policy-violation/&gt;</tt> of type <tt>modify</tt> with a text for people, from the channel's bare JID and with the message's <tt>id</tt>. (<tt>&lt;not-acceptable/&gt;</tt> is what XEP-0045 answers to one who is not in the room, and clients take it so.) Beside an <tt>&lt;encrypted/&gt;</tt> element anything passes: what a client puts there is its own choice. A private message to an occupant is not the channel's and is not refused.</p>
+    <example caption='A message in the clear is refused'><![CDATA[
+<message type='groupchat' to='verona@mux.example.org' id='m1'>
+  <body>Good morrow, cousin.</body>
+</message>
+
+<message type='error' from='verona@mux.example.org' to='benvolio@example.org/pc' id='m1'>
+  <error type='modify'>
+    <policy-violation xmlns='urn:ietf:params:xml:ns:xmpp-stanzas'/>
+    <text xmlns='urn:ietf:params:xml:ns:xmpp-stanzas'
+      >This room is end-to-end encrypted. Turn on encryption (OMEMO) in this chat to write here.</text>
+  </error>
+</message>]]></example>
+  </section2>
+  <section2 topic='The lobby' anchor='e2ee-lobby'>
+    <p>The lobby may be encrypted where the policy form says <tt>encrypted-lobby</tt> 1; it is then an encrypted channel in everything above, with "channel" read as the lobby. Its mode is chosen by the room's creation (<link url='#create-room'>A room</link>, <link url='#create-presence'>A room by presence</link>).</p>
+    <p>The mode is told by <tt>encryption</tt> and not by <tt>requires</tt>, because a client that finds a requirement it does not know keeps out of the channel, and the lobby is the room's own address, which every MUC client must be able to use. <tt>muc_membersonly</tt> with <tt>muc_nonanonymous</tt> does not tell it either: a room whose owner shows addresses to everyone has both and a clear lobby. The values are <tt>omemo</tt> and <tt>none</tt>; a client that reads another one MUST take the lobby as encrypted in a way it does not know, and not write there.</p>
+    <p>The lobby being encrypted gives nobody <tt>view-jids</tt>: a clear channel of the same room stays semi-anonymous on its own face.</p>
+  </section2>
+  <section2 topic='Clear channels' anchor='e2ee-clear'>
+    <p>OPTIONAL. A text channel created with <tt>requires</tt> <tt>urn:xmpp:mux-chat:clear:0</tt> is an ordinary XEP-0045 room: <tt>muc_semianonymous</tt>, unless everyone in the room holds <tt>view-jids</tt>; <tt>muc_open</tt> or <tt>muc_membersonly</tt> by the room's join model and the channel's privacy; listed in the service's disco#items; open to guests and anonymous logins as the room is. A service that lets clear channels be created advertises the feature on itself and on its rooms; a clear channel lists it in its own disco#info.</p>
+    <p>A groupchat message carrying <tt>&lt;encrypted/&gt;</tt> of XEP-0384 to a clear channel other than the lobby MUST be refused with <tt>&lt;policy-violation/&gt;</tt> of type <tt>modify</tt> and <tt>&lt;clear xmlns='urn:xmpp:mux-chat:clear:0'/&gt;</tt>, so that the archive stays readable by everyone who may read it. A clear lobby takes both, since XEP-0045 clients may encrypt there by what its disco#info says.</p>
+  </section2>
+  <section2 topic='Rules for clients' anchor='e2ee-clients'>
+    <ul>
+      <li>A client learns a mode only from the room's own service: the disco#info of the room or channel, the channel node, the answer to its own creation or join. It MUST NOT infer it from a message, a presence, the archive, or anything another entity says.</li>
+      <li>Until it knows the mode, a client MUST NOT send content to a channel.</li>
+      <li>A client MUST NOT send content in the clear to an encrypted channel. A channel whose mark is unknown to it, or contradictory (beside another requirement, or on a channel that is not a text channel), it MUST NOT take for a clear one.</li>
+      <li>A client MUST keep the first mode it learns for an address. One known as encrypted stays so whatever is said later, also when a room is made again under the address: what is written there goes encrypted or fails, and the user is told that the room says otherwise now. One known as clear that says encrypted later is encrypted from then on.</li>
+      <li>A client SHOULD show that a channel is not encrypted in the channel list and where the user writes, before the first message, and SHOULD NOT offer a switch in either direction. Messages of an encrypted channel that were sent in the clear are shown as such.</li>
+      <li>What the service sees of an encrypted channel in the clear (the subject, reactions, who writes and when) a client SHOULD make known to its users.</li>
+    </ul>
+  </section2>
+</section1>
+
 <section1 topic='Membership' anchor='members'>
   <section2 topic='Participants' anchor='participants'>
-    <p><tt>&lt;participants/&gt;</tt> get to the room JID answers members who see the lobby with the member list, versioned and paged by &xep0059;. A page has at most 100 entries when the request names no <tt>&lt;set/&gt;</tt>. Attributes filter: <tt>online='1'</tt>, <tt>hat='URI'</tt>, <tt>query='prefix'</tt> (of the folded nick), <tt>since='version'</tt> (the current version answers an empty list). Entries are ordered by the highest hat position (guests last), then the nick, then the join order. A real JID MUST be given only to a requester holding <tt>view-jids</tt>. Each entry names the hats the member wears by assignment; the hats its affiliation implies are not repeated. A stranger to a public room reads its counts in disco, never who is in it.</p>
+    <p><tt>&lt;participants/&gt;</tt> get to the room JID answers members and guests who see the lobby with the member list, versioned and paged by &xep0059;. A page has at most 100 entries when the request names no <tt>&lt;set/&gt;</tt>. Attributes filter: <tt>online='1'</tt>, <tt>hat='URI'</tt>, <tt>query='prefix'</tt> (of the folded nick), <tt>since='version'</tt> (the current version answers an empty list). Entries are ordered by the highest hat position (guests last), then the nick, then the join order. A real JID MUST be given only to a requester holding <tt>view-jids</tt> and, of a member who sees an encrypted channel the requester sees, to that requester; never to a guest. Each entry names the hats the member wears by assignment; the hats its affiliation implies are not repeated. A stranger to a public room reads its counts in disco, never who is in it.</p>
     <example caption='The first page of the member list'><![CDATA[
 <iq type='get' to='verona@mux.example.org' id='m1'>
   <participants xmlns='urn:xmpp:mux-chat:0' online='1'/>
@@ -467,8 +695,10 @@
 
 <iq type='result' from='verona@mux.example.org' to='juliet@example.org/balcony' id='m1'>
   <participants xmlns='urn:xmpp:mux-chat:0' version='m-17'>
-    <participant occupant-id='a1b2c3d4e5f6a7b8c9d0e1f2' nick='Romeo' affiliation='owner' online='1'/>
-    <participant occupant-id='dd72603dXh3o6qK2pL9sW1Yz' nick='Juliet' affiliation='member' online='1'>
+    <participant occupant-id='a1b2c3d4e5f6a7b8c9d0e1f2' nick='Romeo' affiliation='owner' online='1'
+                 jid='romeo@example.org'/>
+    <participant occupant-id='dd72603dXh3o6qK2pL9sW1Yz' nick='Juliet' affiliation='member' online='1'
+                 jid='juliet@example.org'>
       <hat xmlns='urn:xmpp:hats:0' uri='https://mux.example.org/hats/3f2a9c1e7b4d8a60' title='Nurse'/>
     </participant>
     <set xmlns='http://jabber.org/protocol/rsm'>
@@ -480,19 +710,21 @@
 </iq>]]></example>
   </section2>
   <section2 topic='Summary' anchor='summary'>
-    <p><tt>&lt;summary/&gt;</tt> get to the room JID answers a member with one <tt>&lt;channel/&gt;</tt> per text channel it may read: <tt>last</tt> is the newest archive id; for a channel the request named with <tt>since</tt> (an archive id), <tt>unread</tt> counts the messages after it not by the member and <tt>mentions</tt> those of them that mention it. One request replaces a MAM query per channel on reconnect. A service MAY cap the counts and the number of channels asked for.</p>
+    <p><tt>&lt;summary/&gt;</tt> get to the room JID answers a member with one <tt>&lt;channel/&gt;</tt> per channel with a text timeline it may read: <tt>last</tt> is the newest archive id (empty when there is none); for a channel the request named with <tt>since</tt> (an archive id), <tt>unread</tt> counts the messages after it not by the member and <tt>mentions</tt> those of them that mention it. A channel the request named without <tt>since</tt>, or did not name, has 0 for both. Nothing the member may not read is counted, and a mention inside an encryption cannot be. One request replaces a MAM query per channel on reconnect. A service MAY cap the counts and the number of channels asked for.</p>
     <example caption='A summary on reconnect'><![CDATA[
 <iq type='get' to='verona@mux.example.org' id='s1'>
   <summary xmlns='urn:xmpp:mux-chat:0'>
     <channel jid='verona@mux.example.org' since='09af3-cc343-b409f'/>
-    <channel jid='verona.balcony@mux.example.org'/>
+    <channel jid='verona.square@mux.example.org' since='77b0c-d1e2f-3a4b5'/>
   </summary>
 </iq>
 
 <iq type='result' from='verona@mux.example.org' to='juliet@example.org/balcony' id='s1'>
   <summary xmlns='urn:xmpp:mux-chat:0'>
-    <channel jid='verona@mux.example.org' last='1a2b3-4c5d6-7e8f9' unread='14' mentions='2'/>
-    <channel jid='verona.balcony@mux.example.org' last='e3f1a-0b2c4-d5e6f' unread='0' mentions='0'/>
+    <channel jid='verona@mux.example.org' last='1a2b3-4c5d6-7e8f9' unread='14' mentions='0'/>
+    <channel jid='verona.random@mux.example.org' last='e3f1a-0b2c4-d5e6f' unread='0' mentions='0'/>
+    <channel jid='verona.balcony@mux.example.org' last='' unread='0' mentions='0'/>
+    <channel jid='verona.square@mux.example.org' last='c8e2f-4a619-d3b7a' unread='5' mentions='1'/>
   </summary>
 </iq>]]></example>
   </section2>
@@ -506,47 +738,45 @@
     <p>A member's standing is its XEP-0045 affiliation (<tt>owner</tt>, <tt>admin</tt>, <tt>member</tt>, <tt>none</tt>, <tt>outcast</tt>) and the hats it wears. Each affiliation implies a built-in hat and those below it; a hat may also be given by hand. A hat is a &xep0317; hat with a position and a permission set; the room's permissions in a channel are the union of the worn hats' sets, then the channel's overwrites. Permissions never travel in the <tt>&lt;hats/&gt;</tt> element itself, which stays as XEP-0317 defines it.</p>
     <table caption='Built-in hats'>
       <tr><th>URI</th><th>Position</th><th>Adds</th><th>Worn by</th></tr>
-      <tr><td><tt>urn:xmpp:mux-chat:hat:everyone</tt></td><td>0</td><td>view read-history send react attach send-polls connect speak video share-screen request-to-speak comment change-nick</td><td>everyone not outcast, guests excepted</td></tr>
+      <tr><td><tt>urn:xmpp:mux-chat:hat:everyone</tt></td><td>0</td><td>view read-history send react attach send-polls connect speak video share-screen request-to-speak change-nick</td><td>everyone not outcast, guests excepted</td></tr>
       <tr><td><tt>urn:xmpp:mux-chat:hat:member</tt></td><td>1000</td><td>invite</td><td>members, admins, owners</td></tr>
-      <tr><td><tt>urn:xmpp:mux-chat:hat:moderator</tt></td><td>5000</td><td>manage-messages pin mention-everyone mention-groups change-topic kick timeout mute-members move-members bypass-slow-mode</td><td>admins, owners, and members given it</td></tr>
-      <tr><td><tt>urn:xmpp:mux-chat:hat:admin</tt></td><td>9000</td><td>ban manage-channels manage-hats view-audit-log manage-nicks publish view-jids</td><td>admins, owners</td></tr>
+      <tr><td><tt>urn:xmpp:mux-chat:hat:moderator</tt></td><td>5000</td><td>manage-messages pin mention-everyone mention-groups change-topic kick mute-members move-members view-audit-log</td><td>admins, owners, and members given it</td></tr>
+      <tr><td><tt>urn:xmpp:mux-chat:hat:admin</tt></td><td>9000</td><td>ban manage-channels manage-hats view-jids</td><td>admins, owners</td></tr>
       <tr><td><tt>urn:xmpp:mux-chat:hat:owner</tt></td><td>10000</td><td>everything</td><td>owners</td></tr>
       <tr><td><tt>urn:xmpp:mux-chat:hat:guest</tt></td><td>-1</td><td>view connect speak video share-screen send react change-nick (instead of <tt>everyone</tt>'s set)</td><td>guests alone</td></tr>
     </table>
     <p>A room keeps its own copy of the built-ins and MAY tune their sets; it MUST NOT destroy them, and of them only <tt>moderator</tt> is given by hand. A custom hat's URI is minted by the service under a prefix it owns unless the creator supplies an absolute URI outside the service's prefix; a URI never changes, so overwrites and mentions survive a rename. The hat's <tt>title</tt> is what XEP-0317 shows.</p>
-    <p>An <em>overwrite</em> belongs to a channel and names a hat or a member JID, a set of allowed and a set of denied permissions, and optionally an expiry (<tt>until</tt>, &xep0082;). A channel's <tt>privacy</tt> is expressed by overwrites: <tt>hats</tt> is a deny of <tt>view</tt> to everyone and an allow to each named hat; <tt>explicit</tt> the deny alone.</p>
+    <p>An <em>overwrite</em> belongs to a channel and names a hat or a member JID, a set of allowed and a set of denied permissions, and optionally an expiry (<tt>until</tt>, &xep0082;). A channel's <tt>privacy</tt> is expressed by overwrites: <tt>hats</tt> is a deny of <tt>view</tt> to everyone and an allow to each named hat; <tt>explicit</tt> the deny and an allow to the channel's creator.</p>
   </section2>
   <section2 topic='Catalogue' anchor='perm-catalogue'>
     <table caption='Permissions'>
       <tr><th>Scope</th><th>Permissions</th></tr>
-      <tr><td>room (never overwritten)</td><td>administrator (bypass), manage-room, manage-channels, manage-hats, kick, ban, timeout, invite, view-audit-log, manage-nicks, change-nick, view-jids</td></tr>
+      <tr><td>room</td><td>administrator (bypass), manage-room, manage-channels, manage-hats, kick, ban, invite, view-audit-log, change-nick, view-jids</td></tr>
       <tr><td>every channel kind</td><td>view, read-history</td></tr>
-      <tr><td>text</td><td>send, react, attach, send-polls, pin, mention-everyone, mention-groups, manage-messages, change-topic, send-pm, bypass-slow-mode</td></tr>
+      <tr><td>text</td><td>send, react, attach, send-polls, pin, mention-everyone, mention-groups, manage-messages, change-topic, send-pm</td></tr>
       <tr><td>voice (another document)</td><td>connect, speak, video, share-screen, mute-members, move-members, request-to-speak</td></tr>
-      <tr><td>feed (reserved)</td><td>publish, comment</td></tr>
     </table>
-    <p>The catalogue is readable on the wire so a client can label a permission it does not know: <tt>&lt;catalogue xmlns='urn:xmpp:mux-chat:perm:0'/&gt;</tt> get to the service, a room or a channel answers one <tt>&lt;permission id='send' scope='channel' kinds='text'&gt;&lt;label xml:lang='en'&gt;Send messages&lt;/label&gt;&lt;/permission&gt;</tt> per permission; <tt>scope</tt> is <tt>room</tt> or <tt>channel</tt>. How a timeout is placed, what <tt>pin</tt>, <tt>send-polls</tt> and <tt>bypass-slow-mode</tt> gate and what <tt>view-audit-log</tt> opens are left to the documents that define those features; the names are reserved here so hats carry them from the start.</p>
+    <p>Permissions of the scope room are the same in every channel: no overwrite changes them, and one that names them is <tt>&lt;not-acceptable/&gt;</tt>. The exception is <tt>view-audit-log</tt>, which an overwrite at the room JID, and at no other channel, gives or takes for the whole room. <tt>view-audit-log</tt> opens the log of what moderators and administrators did, where the service keeps one: whoever holds it reads the log, and to anyone else the log's channel does not exist.</p>
+    <p>The catalogue is readable on the wire so a client can label a permission it does not know: <tt>&lt;catalogue xmlns='urn:xmpp:mux-chat:perm:0'/&gt;</tt> get to the service, a room or a channel answers one <tt>&lt;permission id='send' scope='channel' kinds='text voice'&gt;&lt;label xml:lang='en'&gt;Send messages&lt;/label&gt;&lt;/permission&gt;</tt> per permission; <tt>scope</tt> is <tt>room</tt> or <tt>channel</tt>, <tt>kinds</tt> the channel kinds where the permission applies (a voice channel may have a text timeline). Other documents may add permissions. A service MUST list only those that it enforces, and MUST NOT report another as held; a hat or an overwrite that names a permission known to it but without effect there is <tt>&lt;feature-not-implemented/&gt;</tt>, an unknown one <tt>&lt;bad-request/&gt;</tt>.</p>
   </section2>
   <section2 topic='Evaluation' anchor='perm-eval'>
     <p>For a member in a channel, the service MUST compute the effective set as follows.</p>
     <ol>
       <li>An outcast, or a JID under an unexpired ban: nothing. An owner, or a member whose hats give <tt>administrator</tt>: every permission of the scope.</li>
       <li>The base is the union of the sets of every hat worn.</li>
-      <li>The channel's live overwrites apply in this order: everyone's deny, everyone's allow, the union of the worn hats' denies, the union of their allows, the member's own deny, the member's own allow. For a guest, everyone's allow is skipped. Room-scope permissions are left as they are; unknown names are ignored.</li>
-      <li>An active timeout keeps only <tt>view</tt> and <tt>read-history</tt>.</li>
+      <li>The channel's live overwrites apply in this order: everyone's deny, everyone's allow, the union of the worn hats' denies, the union of their allows, the member's own deny, the member's own allow. For a guest, everyone's allow is skipped. Room-scope permissions are left as they are, except that <tt>view-audit-log</tt> follows the overwrites at the room JID; unknown names are ignored.</li>
       <li>Without <tt>view</tt>, nothing at all in that channel. Without <tt>send</tt>, no <tt>attach</tt>, <tt>send-polls</tt>, <tt>mention-everyone</tt> or <tt>mention-groups</tt>. Without <tt>connect</tt>, none of the voice permissions.</li>
       <li>The result keeps the room-scope permissions and the channel kind's.</li>
     </ol>
-    <p>At room scope (no channel) steps 3 and 5's <tt>view</tt> rule do not apply. The order of step 3 means a union of roles, so reordering hats never silently changes rights, and a hat can open a channel that everyone is denied.</p>
-    <p><em>Hierarchy.</em> An actor MUST be allowed to kick, ban, time out, overwrite or give hats only to a member whose highest hat position is strictly lower than its own; equal is refused, so an owner never acts on another owner. It creates, destroys and gives only hats positioned below its own, and grants (in a hat or an overwrite) only permissions it holds itself: room-wide for a hat, in that channel for an overwrite. Nobody but an owner grants itself anything. Only owners and holders of <tt>administrator</tt> pass step 1 untouched: an owner's overwrite binds admins.</p>
+    <p>At room scope (no channel) step 3 applies to <tt>view-audit-log</tt> alone, and the <tt>view</tt> rule of step 4 does not apply. The order of step 3 means a union of roles, so reordering hats never silently changes rights, and a hat can open a channel that everyone is denied.</p>
+    <p><em>Hierarchy.</em> An actor MUST be allowed to kick, ban, overwrite or give hats only to a member whose highest hat position is strictly lower than its own; equal is refused, so an owner never acts on another owner. It creates, destroys and gives only hats positioned below its own, and grants (in a hat or an overwrite) only permissions it holds itself: room-wide for a hat, in that channel for an overwrite. Nobody but an owner grants itself anything. Lifting a deny in force, by leaving it out or ending it sooner, counts as granting what it denied, for all but owners. Only owners and holders of <tt>administrator</tt> pass step 1 untouched: an owner's overwrite binds admins.</p>
   </section2>
   <section2 topic='Wire' anchor='perm-wire'>
-    <p><em>Own permissions.</em> <tt>&lt;permissions xmlns='urn:xmpp:mux-chat:perm:0'/&gt;</tt> get to a room or channel the requester sees answers its effective set there, as in <tt>&lt;joined/&gt;</tt>: <tt>version</tt> changes on every hat, overwrite, privacy or affiliation change of the room; <tt>allow</tt> is the space-separated set; <tt>affiliation</tt> the requester's (<tt>none</tt> for a stranger reading a public room, and for a guest); <tt>until</tt> the end of a timeout; each <tt>&lt;hat/&gt;</tt> child a hat worn by assignment. The element is the requester's own standing, which disco#info, identical for everyone, cannot carry.</p>
-    <p><em>Overwrites.</em> <tt>&lt;overwrites/&gt;</tt> get to a channel JID (<tt>manage-channels</tt> or <tt>manage-hats</tt>) lists the channel's overwrites with the room's permission version. A set (<tt>manage-channels</tt>) replaces the entries it names (an entry with empty <tt>allow</tt> and <tt>deny</tt> removes one) and answers the new list. A <tt>version</tt> that is not the current one is <tt>&lt;conflict/&gt;</tt>; an entry naming both or neither of <tt>hat</tt> and <tt>jid</tt>, an unknown permission, or one both allowed and denied is <tt>&lt;bad-request/&gt;</tt>; a target at or above the actor, a permission it lacks in the channel, or an allow for itself is <tt>&lt;forbidden/&gt;</tt>.</p>
-    <example caption='Closing a channel to everyone but one hat and silencing one member for a day'><![CDATA[
+    <p><em>Own permissions.</em> <tt>&lt;permissions xmlns='urn:xmpp:mux-chat:perm:0'/&gt;</tt> get to a room or channel the requester sees answers its effective set there, as in <tt>&lt;joined/&gt;</tt>: <tt>version</tt> changes on every hat, overwrite, privacy or affiliation change of the room; <tt>allow</tt> is the space-separated set; <tt>affiliation</tt> the requester's (<tt>none</tt> for a stranger reading a public room, and for a guest; <tt>outcast</tt>, with <tt>allow</tt> empty, for one banned from a public room who asks at the room JID); each <tt>&lt;hat/&gt;</tt> child a hat worn by assignment. The element is the requester's own standing, which disco#info, identical for everyone, cannot carry.</p>
+    <p><em>Overwrites.</em> <tt>&lt;overwrites/&gt;</tt> get to a channel JID (<tt>manage-channels</tt> or <tt>manage-hats</tt>, and to see the channel) lists the channel's overwrites with the room's permission version. A set (<tt>manage-channels</tt>) MUST carry that version, replaces the entries it names (an entry with empty <tt>allow</tt> and <tt>deny</tt> removes one) and answers the new list. A <tt>version</tt> that is absent or not the current one is <tt>&lt;conflict/&gt;</tt>; an entry naming both or neither of <tt>hat</tt> and <tt>jid</tt>, an unknown permission, or one both allowed and denied is <tt>&lt;bad-request/&gt;</tt>; a target at or above the actor, a permission it lacks in the channel, or an allow for itself is <tt>&lt;forbidden/&gt;</tt>. An entry with an <tt>until</tt> for <tt>everyone</tt> in a channel whose own entry denies <tt>view</tt> to everyone without end is <tt>&lt;not-acceptable/&gt;</tt>: past its end everyone would see the channel. An overwrite that lapses has the effects of one that is removed.</p>
+    <example caption='Opening the balcony to one more hat and silencing one member for a day'><![CDATA[
 <iq type='set' to='verona.balcony@mux.example.org' id='o1'>
   <overwrites xmlns='urn:xmpp:mux-chat:perm:0' version='p-7'>
-    <overwrite hat='urn:xmpp:mux-chat:hat:everyone' deny='view'/>
     <overwrite hat='https://mux.example.org/hats/3f2a9c1e7b4d8a60' allow='view send'/>
     <overwrite jid='tybalt@example.org' deny='send' until='2026-11-24T00:00:00Z'/>
   </overwrites>
@@ -555,18 +785,20 @@
 <iq type='result' from='verona.balcony@mux.example.org' to='romeo@example.org/orchard' id='o1'>
   <overwrites xmlns='urn:xmpp:mux-chat:perm:0' version='p-8'>
     <overwrite hat='urn:xmpp:mux-chat:hat:everyone' allow='' deny='view'/>
-    <overwrite hat='https://mux.example.org/hats/3f2a9c1e7b4d8a60' allow='view send' deny=''/>
+    <overwrite hat='urn:xmpp:mux-chat:hat:moderator' allow='view' deny=''/>
+    <overwrite hat='https://mux.example.org/hats/3f2a9c1e7b4d8a60' allow='send view' deny=''/>
+    <overwrite jid='juliet@example.org' allow='view' deny=''/>
     <overwrite jid='tybalt@example.org' allow='' deny='send' until='2026-11-24T00:00:00Z'/>
   </overwrites>
 </iq>]]></example>
-    <p><em>Hats.</em> The six &xep0317; commands at the room JID (<tt>urn:xmpp:hats:commands:create</tt>, <tt>destroy</tt>, <tt>list</tt>, <tt>assign</tt>, <tt>unassign</tt>, <tt>list-assigned</tt>) manage hats; they need <tt>manage-hats</tt> and the hierarchy. <tt>create</tt> takes, beside XEP-0317's <tt>hats#title</tt>, <tt>hats#uri</tt> and <tt>hats#hue</tt>, the fields <tt>mux#hat_permissions</tt> (list-multi), <tt>mux#hat_position</tt>, <tt>mux#hat_mentionable</tt> and <tt>mux#hat_hoist</tt>; without them a hat has no permissions, position 1, and is neither mentionable nor hoisted. A plain XEP-0317 client works unchanged. <tt>create</tt> completes with a result form whose <tt>hats#uri</tt> is the hat's URI. <tt>list</tt> reports <tt>mux#hat_position</tt> and <tt>mux#hat_permissions</tt> beside XEP-0317's columns. A service MAY put the permission version in the <tt>hats#hash</tt> field of <tt>muc#roominfo</tt>.</p>
+    <p><em>Hats.</em> The six &xep0317; commands at the room JID (<tt>urn:xmpp:hats:commands:create</tt>, <tt>destroy</tt>, <tt>list</tt>, <tt>assign</tt>, <tt>unassign</tt>, <tt>list-assigned</tt>) manage hats; they need <tt>manage-hats</tt> and the hierarchy. <tt>create</tt> takes, beside XEP-0317's <tt>hats#title</tt>, <tt>hats#uri</tt> and <tt>hats#hue</tt>, the fields <tt>mux#hat_permissions</tt> (list-multi), <tt>mux#hat_position</tt>, <tt>mux#hat_mentionable</tt> and <tt>mux#hat_hoist</tt>; without them a hat has no permissions, position 1, and is neither mentionable nor hoisted. A plain XEP-0317 client works unchanged. <tt>create</tt> completes with a result form whose <tt>hats#uri</tt> is the hat's URI. <tt>list</tt> reports <tt>mux#hat_position</tt> and <tt>mux#hat_permissions</tt> beside XEP-0317's columns; <tt>list-assigned</tt> reports <tt>mux#nick</tt>, and <tt>mux#occupant_id</tt> in place of <tt>hats#jid</tt> to a requester without <tt>view-jids</tt>. A service MAY put the permission version in the <tt>hats#hash</tt> field of <tt>muc#roominfo</tt>.</p>
     <example caption='Creating a hat'><![CDATA[
 <iq type='set' to='verona@mux.example.org' id='h1'>
   <command xmlns='http://jabber.org/protocol/commands' node='urn:xmpp:hats:commands:create' sessionid='h-1'>
     <x xmlns='jabber:x:data' type='submit'>
       <field var='FORM_TYPE'><value>urn:xmpp:hats:commands</value></field>
       <field var='hats#title'><value>Nurse</value></field>
-      <field var='mux#hat_permissions'><value>view</value><value>send</value><value>pin</value></field>
+      <field var='mux#hat_permissions'><value>pin</value><value>send</value><value>view</value></field>
       <field var='mux#hat_position'><value>2000</value></field>
       <field var='mux#hat_mentionable'><value>1</value></field>
     </x>
@@ -585,8 +817,9 @@
 </iq>]]></example>
   </section2>
   <section2 topic='The XEP-0045 projection' anchor='perm-legacy'>
-    <p>Per channel the service shows a MUC client an affiliation and a role computed from the effective set: an owner is owner/moderator; an admin with <tt>view</tt> is admin/moderator; a member with <tt>manage-messages</tt> or <tt>kick</tt> there has its affiliation and the role moderator; with <tt>send</tt>, participant; with <tt>view</tt> but not <tt>send</tt>, visitor; without <tt>view</tt> it is not an occupant and the channel is hidden from it; an outcast is outcast. The channel's flags follow what everyone holds there: <tt>muc_moderated</tt> when everyone lacks <tt>send</tt>, <tt>muc_membersonly</tt> when everyone lacks <tt>view</tt> or the join model is not <tt>open</tt>, <tt>muc_nonanonymous</tt> when everyone has <tt>view-jids</tt>, <tt>muc#roomconfig_changesubject</tt> when everyone has <tt>change-topic</tt>, <tt>muc#roomconfig_allowpm</tt> from <tt>send-pm</tt>. Real JIDs are shown to holders of <tt>view-jids</tt> alone, never by role: a deviation from XEP-0045, where moderators see them.</p>
-    <p><tt>muc#admin</tt> writes map back: role <tt>none</tt> ends the session in this channel (307); <tt>visitor</tt> and <tt>participant</tt> are a member overwrite denying or allowing <tt>send</tt> here; <tt>moderator</tt> gives the built-in moderator hat; affiliation <tt>outcast</tt> is a room ban, <tt>member</tt> a room membership (approving a knock), <tt>none</tt> a removal from the room; <tt>admin</tt> and <tt>owner</tt> are set by owners. Affiliation reads answer the room's lists; &xep0463; and the member list name JIDs only to <tt>view-jids</tt> holders. The <tt>muc#owner</tt> form exposes the subset with a mapping (<tt>roomname</tt>, <tt>roomdesc</tt>, <tt>publicroom</tt>, <tt>membersonly</tt>, <tt>moderatedroom</tt>, <tt>changesubject</tt>, <tt>allowpm</tt>, <tt>whois</tt>); every change re-sends the affected occupants' presence and bumps the permission version.</p>
+    <p>Per channel the service shows a MUC client an affiliation and a role computed from the effective set: an owner is owner/moderator; an admin with <tt>view</tt> is admin/moderator; a member with <tt>manage-messages</tt> or <tt>kick</tt> there has its affiliation and the role moderator; with <tt>send</tt>, participant; with <tt>view</tt> but not <tt>send</tt>, visitor; without <tt>view</tt> it is not an occupant and the channel is hidden from it; an outcast is outcast. The channel's flags follow what everyone holds there: <tt>muc_moderated</tt> when everyone lacks <tt>send</tt>, <tt>muc_membersonly</tt> when everyone lacks <tt>view</tt> or the join model is not <tt>open</tt>, <tt>muc_nonanonymous</tt> when everyone has <tt>view-jids</tt>, <tt>muc#roomconfig_changesubject</tt> when everyone has <tt>change-topic</tt>, <tt>muc#roomconfig_allowpm</tt> from <tt>send-pm</tt> (no built-in hat has it, so private messages are off until an owner allows them), <tt>muc#roomconfig_allowinvites</tt> when <tt>invite-create</tt> is <tt>members</tt>. An encrypted channel is always <tt>muc_membersonly</tt> and <tt>muc_nonanonymous</tt> (<link url='#e2ee-channels'>Encrypted channels</link>).</p>
+    <p>In a clear channel real JIDs are shown to holders of <tt>view-jids</tt> alone, never by role: a deviation from XEP-0045, where moderators see them. The lists of <tt>muc#admin</tt> that name JIDs are <tt>&lt;forbidden/&gt;</tt> to anyone else there, and &xep0463; tells them nothing. A message read from the archive names its sender's JID to a holder of <tt>view-jids</tt> as in an encrypted channel; a live one names nobody's.</p>
+    <p><tt>muc#admin</tt> writes map back: role <tt>none</tt> ends the session in this channel (307); <tt>visitor</tt> and <tt>participant</tt> are a member overwrite denying or allowing <tt>send</tt> here; <tt>moderator</tt> gives the built-in moderator hat; affiliation <tt>outcast</tt> is a room ban, <tt>member</tt> a room membership (by who may invite; it approves a knock), <tt>none</tt> a removal from the room; <tt>admin</tt> and <tt>owner</tt> are set by owners. The <tt>muc#owner</tt> form exposes the subset with a mapping: <tt>roomname</tt>, <tt>moderatedroom</tt>, <tt>changesubject</tt> and <tt>allowpm</tt> of the channel, and at the lobby <tt>roomdesc</tt>, <tt>publicroom</tt>, <tt>membersonly</tt>, <tt>allowinvites</tt> and <tt>whois</tt> of the room. A submission to another channel that would change one of the room's MUST be refused with <tt>&lt;not-acceptable/&gt;</tt>; one that repeats them as shown is taken. Every change re-sends the affected occupants' presence and bumps the permission version.</p>
   </section2>
 </section1>
 
@@ -602,22 +835,59 @@
 </iq>
 
 <iq type='result' from='verona@mux.example.org' to='romeo@example.org/orchard' id='i1'>
-  <token xmlns='urn:xmpp:muc-token-invite:0' delay='604800' counter='5' creator='romeo@example.org'>Zk3vQm9xT1bR4yW8nA2cEg<invite xmlns='urn:xmpp:mux-chat:0' id='9c1e4b7a2d6f8e03' scope='verona.balcony@mux.example.org' grant='member' uses='0' label='household' expire='2026-11-30T12:00:00Z' uri='xmpp:verona@mux.example.org?join;password=Zk3vQm9xT1bR4yW8nA2cEg'/></token>
+  <token xmlns='urn:xmpp:muc-token-invite:0' delay='604800' counter='5' creator='romeo@example.org'
+    >Zk3vQm9xT1bR4yW8nA2cEg<invite xmlns='urn:xmpp:mux-chat:0' id='9c1e4b7a2d6f8e03'
+      scope='verona.balcony@mux.example.org' grant='member' uses='0' label='household'
+      expire='2026-11-30T12:00:00Z'
+      uri='xmpp:verona@mux.example.org?join;password=Zk3vQm9xT1bR4yW8nA2cEg'
+      ><hat uri='https://mux.example.org/hats/3f2a9c1e7b4d8a60'/></invite></token>
 </iq>]]></example>
-  <p>The requester needs <tt>invite</tt> and the room's <tt>invite-create</tt> rule. <tt>scope</tt> names the room or one channel the issuer sees; a channel-scoped token also opens that channel to the new member. <tt>grant</tt> is <tt>member</tt>, or <tt>admin</tt> from an owner. Each <tt>&lt;hat/&gt;</tt> is one the issuer could give (<link url='#perm-eval'>Hierarchy</link>). <tt>delay</tt> and <tt>counter</tt> are clamped to the policy's bounds. The service MUST store only a hash of the token, with its <tt>id</tt>, scope, grant, hats, label, creator, expiry, uses and redeemers; the token text SHOULD be at least 128 bits of randomness (22 characters of base64url) and MUST appear only once, in this result. A service SHOULD bound the live invitations one member holds per room.</p>
-  <p><tt>&lt;tokens xmlns='urn:xmpp:muc-token-invite:0'/&gt;</tt> get lists the requester's live tokens (an admin's: all) without their text, each <tt>&lt;invite/&gt;</tt> with its <tt>id</tt> and <tt>uses</tt>. <tt>&lt;revoke/&gt;</tt> set carries the token text or an <tt>&lt;invite xmlns='urn:xmpp:mux-chat:0' id='…'/&gt;</tt> child, by the creator or an admin. An invitation dies with its creator's standing: when the creator leaves, is removed or banned, or may no longer invite, its tokens MUST be revoked. At redemption the creator's standing is read again; hats it could no longer give are left off and <tt>admin</tt> from a creator no longer owner is <tt>member</tt>.</p>
+  <p>The requester needs <tt>invite</tt> and the room's <tt>invite-create</tt> rule, which owners and admins always meet. <tt>grant</tt> is <tt>member</tt>, or <tt>admin</tt> from an owner. Each <tt>&lt;hat/&gt;</tt> is one the issuer could give (<link url='#perm-eval'>Hierarchy</link>). <tt>delay</tt> and <tt>counter</tt> are clamped to the policy's bounds. The service MUST store only a hash of the token, with its <tt>id</tt>, scope, grant, hats, label, creator, expiry, uses and redeemers; the token text SHOULD be at least 128 bits of randomness (22 characters of base64url) and MUST appear only once, in this result. A service SHOULD bound the live invitations one member holds per room.</p>
+  <p><tt>scope</tt> names the room or one channel of it that the issuer sees (else <tt>&lt;item-not-found/&gt;</tt>). In a channel that everyone in the room sees it opens nothing further. To one that everyone does not see it admits the new member by an overwrite of the member's own, so its issuer needs <tt>manage-channels</tt>, as for any overwrite, both when the token is made (else <tt>&lt;forbidden/&gt;</tt>) and when it is used. Where the issuer no longer holds that, or no longer sees the channel, the token admits to the room only.</p>
+  <p><tt>&lt;tokens xmlns='urn:xmpp:muc-token-invite:0'/&gt;</tt> get lists the requester's tokens (an admin's: all), each with an <tt>&lt;invite/&gt;</tt> that carries its <tt>id</tt> and <tt>uses</tt>, and <tt>revoked='1'</tt> when it is. They have no token text, which the service does not keep: a deviation from XEP-0488. <tt>&lt;revoke/&gt;</tt> set carries the token text or an <tt>&lt;invite xmlns='urn:xmpp:mux-chat:0' id='…'/&gt;</tt> child, by the creator or an admin; to anyone else it is <tt>&lt;item-not-found/&gt;</tt>, as a wrong one is. Revoking ends what a token can still do, not what it did.</p>
+  <p>An invitation dies with its creator's standing: when the creator leaves, is removed or banned, or may no longer invite, its tokens MUST be revoked. At redemption the creator's standing is read again: a token whose creator may not invite at that moment is expired, hats it could no longer give are left off, and <tt>admin</tt> from a creator no longer owner is <tt>member</tt>.</p>
   <p>Redemption, inside <tt>&lt;join/&gt;</tt> or a MUC join's <tt>&lt;password/&gt;</tt>: a ban wins; a member's token is ignored and not used up; a known token that is expired, used up, revoked or already used by this JID is <tt>&lt;not-authorized/&gt;</tt> with <tt>&lt;expired-token xmlns='urn:xmpp:muc-token-invite:0'/&gt;</tt>; an unknown one <tt>&lt;not-authorized/&gt;</tt>. Use and redeemer MUST be recorded atomically, once per JID. The <tt>joined</tt> event names the inviter's occupant id in <tt>&lt;invited-by/&gt;</tt>.</p>
-  <p><tt>&lt;preview xmlns='urn:xmpp:mux-chat:0'&gt;&lt;token&gt;…&lt;/token&gt;&lt;/preview&gt;</tt> get to the room JID, by anyone, answers a form of type <tt>urn:xmpp:mux-chat:0#room-info</tt> with <tt>name</tt>, <tt>description</tt>, <tt>avatar</tt> (the &xep0084; hash), <tt>members</tt>, <tt>online</tt>, <tt>guests</tt> (whether guests may join), <tt>inviter</tt> (a nick), <tt>scope</tt> and <tt>expire</tt>, so a client shows the card before joining. The command <tt>urn:xmpp:mux-chat:0#invite</tt> (fields <tt>lifetime</tt>, <tt>uses</tt>, <tt>label</tt>) gives a generic client the same, answering the &xep0401; form <tt>urn:xmpp:invite#invitation</tt> with <tt>uri</tt> and <tt>expire</tt>. Previews and redemptions MUST be rate-limited per JID and per domain (<tt>&lt;resource-constraint/&gt;</tt>).</p>
+  <p><tt>&lt;preview/&gt;</tt> with the <tt>&lt;token/&gt;</tt>, get to the room JID by anyone, answers a form of type <tt>urn:xmpp:mux-chat:0#room-info</tt>, so a client shows what the link leads to before joining: <tt>name</tt>, <tt>description</tt>, <tt>avatar</tt> (the &xep0084; hash), <tt>members</tt>, <tt>online</tt>, <tt>guests</tt> (whether guests may join), <tt>inviter</tt> (a nick), <tt>scope</tt>, <tt>expire</tt>, <tt>grant</tt> and <tt>hats</tt> (what the join would give at this moment to one who joins as a member), and <tt>encryption</tt> when the lobby is encrypted. A client SHOULD tell its user before the join when a link makes its holder more than a member.</p>
+  <example caption='What a link leads to'><![CDATA[
+<iq type='get' to='verona@mux.example.org' id='v1'>
+  <preview xmlns='urn:xmpp:mux-chat:0'>
+    <token>Zk3vQm9xT1bR4yW8nA2cEg</token>
+  </preview>
+</iq>
+
+<iq type='result' from='verona@mux.example.org' to='juliet@example.org/balcony' id='v1'>
+  <preview xmlns='urn:xmpp:mux-chat:0'>
+    <x xmlns='jabber:x:data' type='result'>
+      <field var='FORM_TYPE' type='hidden'><value>urn:xmpp:mux-chat:0#room-info</value></field>
+      <field var='name'><value>Verona</value></field>
+      <field var='members'><value>11</value></field>
+      <field var='online'><value>2</value></field>
+      <field var='guests' type='boolean'><value>0</value></field>
+      <field var='inviter'><value>Romeo</value></field>
+      <field var='scope' type='jid-single'><value>verona.balcony@mux.example.org</value></field>
+      <field var='grant'><value>member</value></field>
+      <field var='hats' type='list-multi'>
+        <value>https://mux.example.org/hats/3f2a9c1e7b4d8a60</value>
+      </field>
+      <field var='expire'><value>2026-11-30T12:00:00Z</value></field>
+      <field var='encryption'><value>omemo</value></field>
+    </x>
+  </preview>
+</iq>]]></example>
+  <p>The command <tt>urn:xmpp:mux-chat:0#invite</tt> (fields <tt>lifetime</tt>, <tt>uses</tt>, <tt>label</tt>) gives a generic client an invitation, answering the &xep0401; form <tt>urn:xmpp:invite#invitation</tt> with <tt>uri</tt> and <tt>expire</tt>. Failed redemptions, previews and revocations MUST be rate-limited per JID and per domain (<tt>&lt;resource-constraint/&gt;</tt>).</p>
 </section1>
 
 <section1 topic='Messages' anchor='messages'>
   <section2 topic='In a text channel' anchor='messages-text'>
-    <p>Messages are <tt>type='groupchat'</tt> to the channel JID and are archived by &xep0313; on the channel JID, with <tt>urn:xmpp:mam:2#extended</tt>. The service rewrites <tt>from</tt> to <tt>channel/nick</tt>, keeps the client's <tt>id</tt>, adds <tt>&lt;stanza-id by='channel'/&gt;</tt> (&xep0359;; a foreign one with the channel's <tt>by</tt> is stripped), <tt>&lt;occupant-id/&gt;</tt> and <tt>&lt;nick/&gt;</tt>, and reflects the message to the sender. A member without a session MAY post. The payload picks the permission: a body needs <tt>send</tt>; a file share <tt>attach</tt>; a bodiless <tt>&lt;reactions/&gt;</tt> <tt>react</tt>; a <tt>&lt;subject/&gt;</tt> <tt>change-topic</tt>; a correction the author's occupant id; chat states and markers need <tt>view</tt> alone.</p>
-    <p>Mentions are &xep0513; markup; the targets are occupant ids, so they resolve in every channel of the room. Mentioning the channel needs <tt>mention-everyone</tt>; mentioning a hat or an affiliation needs <tt>mention-groups</tt>; a mention the author may not make is stripped and the message relayed, since refusing confuses clients that insert markup on their own.</p>
-    <p>Retraction is &xep0424;, by the author's occupant id; moderation is &xep0425; by a holder of <tt>manage-messages</tt> who outranks the author. Both leave a tombstone in the archive with the original's id, as those documents require; the moderation message itself is archived; nothing is deleted. Membership changes are archived events (<link url='#messages-events'>below</link>), so a client rebuilds the room's state from MAM alone.</p>
+    <p>Messages are <tt>type='groupchat'</tt> to the channel JID and are archived by &xep0313; on the channel JID, with <tt>urn:xmpp:mam:2#extended</tt>. The service rewrites <tt>from</tt> to <tt>channel/nick</tt>, keeps the client's <tt>id</tt>, adds <tt>&lt;stanza-id by='channel'/&gt;</tt> (&xep0359;), <tt>&lt;occupant-id/&gt;</tt> and, to a message with a body, <tt>&lt;nick/&gt;</tt>, and reflects the message to the sender. A member without a session MAY post. The payload picks the permission: a body needs <tt>send</tt>; a bodiless <tt>&lt;reactions/&gt;</tt> <tt>react</tt>; a <tt>&lt;subject/&gt;</tt> <tt>change-topic</tt>; a correction or retraction the author's occupant id; chat states and markers need <tt>view</tt> alone. A refused permission is <tt>&lt;forbidden/&gt;</tt>.</p>
+    <p>What a message carries may need more, beside <tt>send</tt>: a file, by its address (&xep0066;, &xep0385;, &xep0447;), by its bytes (&xep0231;) or offered by Jingle, <tt>attach</tt>; a poll <tt>send-polls</tt>, a vote in one only <tt>react</tt> when it is a reaction; a pinned message <tt>pin</tt>; the documents that define polls and pins name their elements. A correction is judged by what it carries itself. The service MUST refuse with <tt>&lt;forbidden/&gt;</tt> a groupchat message with such an element whose author lacks the permission, at whatever depth it stands and also beside an encrypted payload. What is inside an encryption it cannot see: there a client SHOULD NOT offer its user what <tt>&lt;permissions/&gt;</tt> does not allow, and a receiving client MAY disregard it.</p>
+    <p>A channel archives messages, corrections, retractions, subjects and reactions whatever they carry. One with a &xep0334; <tt>&lt;no-store/&gt;</tt> or <tt>&lt;no-permanent-store/&gt;</tt> hint SHOULD be refused with <tt>&lt;not-acceptable/&gt;</tt>: its sender would believe that the room kept nothing.</p>
+    <p>Mentions are &xep0513; markup; the targets are occupant ids, so they resolve in every channel of the room. Mentioning the channel needs <tt>mention-everyone</tt>; mentioning a hat, a role or an affiliation needs <tt>mention-groups</tt>, and a hat that is not mentionable <tt>mention-everyone</tt>. A message with a group mention its author may not make MUST be refused with <tt>&lt;forbidden/&gt;</tt>: relayed as it is, it would reach push services that read the markup, and altered, it would not be the author's. In an encrypted channel the service sees only a mention that stands outside the encryption.</p>
+    <p>Retraction is &xep0424;, by the author's occupant id; moderation is &xep0425; by a holder of <tt>manage-messages</tt> who outranks the author. Both leave a tombstone in the archive with the original's id, as those documents require, in place of the message and of its corrections; the moderation message itself is archived. Apart from <tt>history-days</tt> nothing is deleted. Membership changes are archived events (<link url='#messages-events'>below</link>), so a client rebuilds the room's state from MAM alone.</p>
+    <p>An archive query needs <tt>read-history</tt>. <tt>with</tt> takes <tt>channel/nick</tt>; a query by a member's real JID MUST be refused, since it would tell who wrote under which nick.</p>
   </section2>
   <section2 topic='Membership events' anchor='messages-events'>
-    <p>A join, a leave and a nick change are archived in the lobby as groupchat messages from <tt>room/nick</tt> carrying <tt>&lt;event xmlns='urn:xmpp:mux-chat:0' type='joined'/&gt;</tt>, <tt>type='left'</tt> or <tt>type='nick'</tt>, with the member's <tt>&lt;nick/&gt;</tt>, <tt>&lt;occupant-id/&gt;</tt>, <tt>&lt;stanza-id/&gt;</tt> and a &xep0334; <tt>&lt;store/&gt;</tt> hint. A <tt>joined</tt> event names the inviter or approver in <tt>&lt;invited-by occupant-id='…'/&gt;</tt>; a <tt>nick</tt> event carries <tt>&lt;previous&gt;</tt> with the old nick; a guest's event carries <tt>&lt;guest/&gt;</tt>. They are delivered to sessions and subscribers as every other message.</p>
+    <p>A join, a leave and a nick change are archived in the lobby as groupchat messages from <tt>room/nick</tt> carrying <tt>&lt;event xmlns='urn:xmpp:mux-chat:0' type='joined'/&gt;</tt>, <tt>type='left'</tt> or <tt>type='nick'</tt>, with the member's <tt>&lt;nick/&gt;</tt>, <tt>&lt;occupant-id/&gt;</tt>, <tt>&lt;stanza-id/&gt;</tt> and a &xep0334; <tt>&lt;store/&gt;</tt> hint. A <tt>joined</tt> event names the inviter or approver in <tt>&lt;invited-by occupant-id='…'/&gt;</tt>; a <tt>nick</tt> event carries <tt>&lt;previous&gt;</tt> with the old nick; a guest's event carries <tt>&lt;guest/&gt;</tt>. They are delivered to sessions as every other message, and to subscribers at <tt>all</tt> on the <tt>system</tt> node (<link url='#messages-passive'>below</link>). They have no <tt>&lt;body/&gt;</tt>, so a client that does not read <tt>&lt;event/&gt;</tt> shows nothing. A client MUST take one only from an occupant JID of a room whose disco#info names this namespace, and never beside a body.</p>
     <example caption='Juliet&apos;s join, as archived'><![CDATA[
 <message type='groupchat' from='verona@mux.example.org/Juliet' id='7c0e5f2a9b1d4e83a6f72c01'>
   <event xmlns='urn:xmpp:mux-chat:0' type='joined'>
@@ -632,41 +902,49 @@
   <section2 topic='Passive delivery' anchor='messages-passive'>
     <p>A member with no session in a channel receives what its subscription level says at its bare JID, as a normal message from the channel that any &rfc6121; server routes, stores offline and pushes. The wire is the MUC subscription protocol of the ejabberd server (<tt>urn:xmpp:mucsub:0</tt>, documented at <link url='https://docs.ejabberd.im/developer/xmpp-clients-bots/extensions/muc-sub/'>docs.ejabberd.im</link>), restated here as far as this document uses it, so that a reader needs nothing else.</p>
     <ul>
-      <li><tt>&lt;subscribe xmlns='urn:xmpp:mucsub:0' nick='…'/&gt;</tt> set to a channel with one or more <tt>&lt;event node='…'/&gt;</tt> children subscribes; naming the node <tt>urn:xmpp:mucsub:nodes:messages</tt> is the level <tt>all</tt> and is answered with the nodes <tt>…:messages</tt>, <tt>…:subject</tt>, <tt>…:affiliations</tt> and <tt>…:system</tt>; naming none of them is <tt>none</tt>. A non-member is admitted as a MUC join would admit it. <tt>&lt;unsubscribe/&gt;</tt> is the level <tt>none</tt>. <tt>&lt;subscriptions/&gt;</tt> get to the service lists the requester's channels; to a channel, its subscribers, to moderators. The native <tt>&lt;subscribe level/&gt;</tt> sets the same level.</li>
-      <li>At <tt>all</tt> each message arrives wrapped: a <tt>&lt;message/&gt;</tt> from the channel to the bare JID carrying a &xep0060; <tt>&lt;event/&gt;</tt> with <tt>&lt;items node='urn:xmpp:mucsub:nodes:messages'/&gt;</tt> and one <tt>&lt;item/&gt;</tt>, whose id is the stanza id, holding the groupchat message as relayed. A subject change is an item of the <tt>subject</tt> node, an affiliation change a <tt>muc#user</tt> item of the <tt>affiliations</tt> node, an archived event an item of the <tt>system</tt> node.</li>
-      <li>A message that mentions the member arrives instead as a &xep0452; forward (<tt>&lt;mentions xmlns='urn:xmpp:mmn:0'/&gt;</tt>), at <tt>all</tt> and at <tt>mentions</tt> alike, so a push module recognises a mention without room state.</li>
-      <li>Chat states and markers are never delivered passively. Delivery goes to every resource without a session in the channel, not only when the whole account is absent.</li>
+      <li><tt>&lt;subscribe xmlns='urn:xmpp:mucsub:0' nick='…'/&gt;</tt> set to a channel with one or more <tt>&lt;event node='…'/&gt;</tt> children subscribes; naming the node <tt>urn:xmpp:mucsub:nodes:messages</tt> is the level <tt>all</tt> and is answered with the nodes <tt>…:messages</tt>, <tt>…:subject</tt>, <tt>…:affiliations</tt> and <tt>…:system</tt>; not naming it is <tt>none</tt>. A non-member is admitted as a MUC join would admit it, with a token in the attribute <tt>password</tt>; a guest is <tt>&lt;not-allowed/&gt;</tt>. <tt>&lt;unsubscribe/&gt;</tt> is the level <tt>none</tt>. A subscribe that names exactly the nodes the service lists for the subscriber's level (all four, or for <tt>mentions</tt> the first alone) repeats the list, as a client does that follows its nick, and MUST change neither level nor origin. The native <tt>&lt;subscribe level/&gt;</tt> sets the same level.</li>
+      <li><tt>&lt;subscriptions/&gt;</tt> get to the service lists the requester's channels; to a channel, its subscribers, to moderators. A channel at the default without a rule is not listed, since clients show what is listed as a chat; a client therefore takes a copy from any channel of a room it is a member of, listed or not.</li>
+      <li>At <tt>all</tt> each message arrives wrapped: a <tt>&lt;message/&gt;</tt> from the channel to the bare JID carrying a &xep0060; <tt>&lt;event/&gt;</tt> with <tt>&lt;items node='urn:xmpp:mucsub:nodes:messages'/&gt;</tt> and one <tt>&lt;item/&gt;</tt>, whose id is the stanza id, holding the groupchat message as relayed. A subject change is an item of the <tt>subject</tt> node, an affiliation change a <tt>muc#user</tt> item of the <tt>affiliations</tt> node, a membership event an item of the <tt>system</tt> node.</li>
+      <li>A message that mentions the member arrives instead as a &xep0452; forward (<tt>&lt;mentions xmlns='urn:xmpp:mmn:0'/&gt;</tt>), at <tt>all</tt> and at <tt>mentions</tt> alike, so a push module recognizes a mention without room state. The copy carries the time the message was sent and, having no body of its own, a <tt>&lt;store/&gt;</tt> hint of &xep0334;, so the member's server archives it. A service MAY send the wrapper in its place, but never both for one message. A client gives one notice for one message, by the <tt>&lt;stanza-id/&gt;</tt> inside, whether the copy comes live, from the offline store or from its account's archive.</li>
+      <li>Chat states and markers are never delivered passively. A member is given the copy when it has no session in that channel, wherever else it is present, and only while it holds <tt>view</tt> and <tt>read-history</tt> there.</li>
     </ul>
     <example caption='A message delivered to Juliet&apos;s bare JID at level all'><![CDATA[
-<message from='verona.balcony@mux.example.org' to='juliet@example.org' id='e9d8c7b6'>
+<message from='verona.square@mux.example.org' to='juliet@example.org' id='e9d8c7b6'>
   <event xmlns='http://jabber.org/protocol/pubsub#event'>
     <items node='urn:xmpp:mucsub:nodes:messages'>
-      <item id='c8e2f4a6-19d3'>
-        <message type='groupchat' from='verona.balcony@mux.example.org/Romeo' id='b4c5d6e7'>
+      <item id='c8e2f-4a619-d3b7a'>
+        <message xmlns='jabber:client' type='groupchat' id='b4c5d6e7'
+                 from='verona.square@mux.example.org/Romeo' to='juliet@example.org'>
           <body>The lark sings.</body>
           <occupant-id xmlns='urn:xmpp:occupant-id:0' id='a1b2c3d4e5f6a7b8c9d0e1f2'/>
           <nick xmlns='http://jabber.org/protocol/nick'>Romeo</nick>
-          <stanza-id xmlns='urn:xmpp:sid:0' id='c8e2f4a6-19d3' by='verona.balcony@mux.example.org'/>
+          <stanza-id xmlns='urn:xmpp:sid:0' id='c8e2f-4a619-d3b7a' by='verona.square@mux.example.org'/>
         </message>
       </item>
     </items>
   </event>
 </message>]]></example>
     <example caption='A mention delivered to Juliet&apos;s bare JID'><![CDATA[
-<message from='verona.balcony@mux.example.org' to='juliet@example.org' id='f1a2b3c4'>
+<message from='verona.square@mux.example.org' to='juliet@example.org' id='f1a2b3c4'>
   <mentions xmlns='urn:xmpp:mmn:0'>
     <forwarded xmlns='urn:xmpp:forward:0'>
       <delay xmlns='urn:xmpp:delay' stamp='2026-11-23T09:30:00Z'/>
-      <message type='groupchat' from='verona.balcony@mux.example.org/Romeo' id='b4c5d6e7'>
+      <message xmlns='jabber:client' type='groupchat' id='b4c5d6e8'
+               from='verona.square@mux.example.org/Romeo' to='verona.square@mux.example.org'>
         <body>@Juliet, the lark sings.</body>
-        <reference xmlns='urn:xmpp:reference:0' begin='0' end='6' type='mention'
-                   uri='xmpp:verona@mux.example.org?occupant-id=dd72603dXh3o6qK2pL9sW1Yz'/>
+        <markup xmlns='urn:xmpp:markup:0'>
+          <span start='0' end='7'>
+            <mention xmlns='urn:xmpp:mentions:0' type='urn:xmpp:mentions:0#occupant'
+                     target='dd72603dXh3o6qK2pL9sW1Yz'/>
+          </span>
+        </markup>
         <occupant-id xmlns='urn:xmpp:occupant-id:0' id='a1b2c3d4e5f6a7b8c9d0e1f2'/>
         <nick xmlns='http://jabber.org/protocol/nick'>Romeo</nick>
-        <stanza-id xmlns='urn:xmpp:sid:0' id='c8e2f4a6-19d3' by='verona.balcony@mux.example.org'/>
+        <stanza-id xmlns='urn:xmpp:sid:0' id='d9f3a-5b720-e4c8b' by='verona.square@mux.example.org'/>
       </message>
     </forwarded>
   </mentions>
+  <store xmlns='urn:xmpp:hints'/>
 </message>]]></example>
     <p>When the service stops on purpose, every session gets the XEP-0045 shutdown presence (status 110 and 332) and every subscriber at <tt>all</tt> a wrapper on the <tt>system</tt> node carrying <tt>&lt;event xmlns='urn:xmpp:mux-chat:0' type='shutdown'/&gt;</tt>, not archived: the client comes back later; membership and subscriptions stay.</p>
   </section2>
@@ -675,67 +953,78 @@
 <section1 topic='Error Conditions' anchor='errors'>
   <table caption='Conditions this document uses'>
     <tr><th>Condition</th><th>Type</th><th>When</th></tr>
-    <tr><td><tt>item-not-found</tt></td><td><tt>cancel</tt></td><td>no such room or channel; a channel or private room the requester may not see; with <tt>&lt;no-such-room xmlns='urn:xmpp:mux-chat:0'/&gt;</tt> on a join</td></tr>
+    <tr><td><tt>item-not-found</tt></td><td><tt>cancel</tt></td><td>no such room or channel; a channel or private room the requester may not see; with <tt>&lt;no-such-room xmlns='urn:xmpp:mux-chat:0'/&gt;</tt> when there is no such room; an invitation the requester may not revoke</td></tr>
     <tr><td><tt>gone</tt>, <tt>redirect</tt></td><td><tt>cancel</tt>, <tt>modify</tt></td><td>a destroyed or renamed address, the new one in the condition's text</td></tr>
-    <tr><td><tt>registration-required</tt></td><td><tt>auth</tt></td><td>a join that filed a request, with <tt>&lt;approval-required xmlns='urn:xmpp:mux-chat:0'/&gt;</tt></td></tr>
-    <tr><td><tt>not-authorized</tt></td><td><tt>auth</tt></td><td>a join of an <tt>invite</tt> or <tt>closed</tt> room without a live token; an unknown, spent or revoked token (then with <tt>&lt;expired-token xmlns='urn:xmpp:muc-token-invite:0'/&gt;</tt>); a wrong creation token</td></tr>
-    <tr><td><tt>forbidden</tt></td><td><tt>auth</tt></td><td>a banned JID or domain; a permission missing; the hierarchy refusing; a guest where guests are not admitted</td></tr>
-    <tr><td><tt>not-allowed</tt></td><td><tt>cancel</tt></td><td>the policy does not admit the requester; the only owner leaving; a built-in hat destroyed; a nick change without <tt>change-nick</tt>; a guest knocking or given standing</td></tr>
-    <tr><td><tt>conflict</tt></td><td><tt>cancel</tt></td><td>an address in use or used before; a nick another member holds; a stale permission version; a hat that exists</td></tr>
-    <tr><td><tt>not-acceptable</tt></td><td><tt>modify</tt> (<tt>cancel</tt> in the requirements gate and on the XEP-0045 face, as XEP-0045 has it)</td><td>a client-sent element only the service writes; a nick the service cannot carry; a session lacking what a channel requires, with <tt>&lt;requires xmlns='urn:xmpp:mux-chat:0'/&gt;</tt> naming the missing features</td></tr>
+    <tr><td><tt>registration-required</tt></td><td><tt>auth</tt></td><td>a join that filed a request, with <tt>&lt;approval-required xmlns='urn:xmpp:mux-chat:0'/&gt;</tt> on a native join; on the XEP-0045 face, a join by one who is no member and has no token</td></tr>
+    <tr><td><tt>not-authorized</tt></td><td><tt>auth</tt></td><td>a native join of an <tt>invite</tt> or <tt>closed</tt> room without a token; an unknown, spent, expired or revoked token (for all but the unknown with <tt>&lt;expired-token xmlns='urn:xmpp:muc-token-invite:0'/&gt;</tt>); a wrong creation token</td></tr>
+    <tr><td><tt>forbidden</tt></td><td><tt>auth</tt></td><td>a banned JID; a permission missing; the hierarchy refusing; a guest where guests are not admitted; the member lists of a clear channel without <tt>view-jids</tt></td></tr>
+    <tr><td><tt>not-allowed</tt></td><td><tt>cancel</tt></td><td>the policy does not admit the requester; the only owner leaving; a built-in hat destroyed; a native nick change without <tt>change-nick</tt>; a guest knocking, given standing or subscribing</td></tr>
+    <tr><td><tt>conflict</tt></td><td><tt>cancel</tt></td><td>an address in use or used before; a nick another member holds; a stale or missing permission version; a hat that exists</td></tr>
+    <tr><td><tt>not-acceptable</tt></td><td><tt>modify</tt> (<tt>cancel</tt> in the requirements gate and on the XEP-0045 face, as XEP-0045 has it)</td><td>an element only the service writes; a nick the service cannot carry; a change of a channel's mode; a room setting changed at a channel; an overwrite of a room-wide permission; a message by one who is no member; a <tt>&lt;no-store/&gt;</tt> hint; a session lacking what a channel requires, with <tt>&lt;requires xmlns='urn:xmpp:mux-chat:0'/&gt;</tt> naming the missing features</td></tr>
+    <tr><td><tt>policy-violation</tt></td><td><tt>modify</tt></td><td>content in the clear in an encrypted channel; content encrypted in a clear one, with <tt>&lt;clear xmlns='urn:xmpp:mux-chat:clear:0'/&gt;</tt>; the rules of the service not accepted</td></tr>
     <tr><td><tt>bad-request</tt></td><td><tt>modify</tt></td><td>a value out of range; a join aimed at a channel JID; a form naming nothing; a requirement the service cannot enforce</td></tr>
     <tr><td><tt>jid-malformed</tt></td><td><tt>modify</tt></td><td>not a slug</td></tr>
-    <tr><td><tt>policy-violation</tt></td><td><tt>modify</tt></td><td>the rules not accepted</td></tr>
     <tr><td><tt>resource-constraint</tt></td><td><tt>wait</tt></td><td>at a bound (rooms per user, waiting requests, live invitations, tries per minute); while the service is starting</td></tr>
-    <tr><td><tt>feature-not-implemented</tt></td><td><tt>cancel</tt></td><td>an element of this namespace the service does not know; a MUC join of a channel that is not text</td></tr>
+    <tr><td><tt>feature-not-implemented</tt></td><td><tt>cancel</tt></td><td>an element of this namespace the service does not know; a permission without effect at the service; a MUC join of a channel without a text timeline</td></tr>
   </table>
 </section1>
 
 <section1 topic='Business Rules' anchor='rules'>
   <ul>
-    <li>The sender of every request is the bare JID of its <tt>from</tt>. The service MUST NOT take anything else a client sends as identity and MUST refuse with <tt>&lt;not-acceptable/&gt;</tt>, on both faces, a client-sent <tt>&lt;occupant-id/&gt;</tt>, <tt>&lt;hats/&gt;</tt>, <tt>&lt;stanza-id/&gt;</tt> with the channel's <tt>by</tt>, any element of this document's namespaces it writes itself (<tt>&lt;event/&gt;</tt>, <tt>&lt;invited-by/&gt;</tt>, <tt>&lt;previous/&gt;</tt>, <tt>&lt;permissions/&gt;</tt>), a passive-delivery or XEP-0452 wrapper, a tombstone, a <tt>&lt;moderated/&gt;</tt> element, or a <tt>&lt;subject/&gt;</tt> beside a body. Nothing of a refused message is archived.</li>
+    <li>The sender of every request is the bare JID of its <tt>from</tt>. The service MUST NOT take anything else a client sends as identity. In a native request it MUST refuse with <tt>&lt;not-acceptable/&gt;</tt> a client-sent <tt>&lt;occupant-id/&gt;</tt>, <tt>&lt;hats/&gt;</tt>, <tt>&lt;stanza-id/&gt;</tt> or <tt>&lt;event/&gt;</tt>. From a message to a channel it MUST remove a client's <tt>&lt;occupant-id/&gt;</tt>, <tt>&lt;hats/&gt;</tt>, <tt>&lt;nick/&gt;</tt>, <tt>&lt;delay/&gt;</tt>, anything of <tt>muc#user</tt>, a <tt>&lt;moderated/&gt;</tt> and a <tt>&lt;stanza-id/&gt;</tt> with the channel's <tt>by</tt>; and it MUST refuse with <tt>&lt;not-acceptable/&gt;</tt> a message that carries any element of this document's namespaces, a wrapper of passive delivery or of &xep0452;, or a tombstone. A <tt>&lt;subject/&gt;</tt> beside a body is no subject change and is not relayed. Nothing of a refused message is archived.</li>
     <li>The occupant id is one per (member, room) and the same in every channel, because the room is the privacy boundary and mentions by occupant id must work across channels. &xep0421; recommends an id per room of a service; this document keeps that and adds that channels of one room share it. Ids MUST be unlinkable across rooms.</li>
-    <li>A room is created only by <tt>&lt;create/&gt;</tt> or the command; a presence to an unknown address MUST answer <tt>&lt;item-not-found/&gt;</tt> and SHOULD say in its text how rooms are created.</li>
-    <li>A private room MUST look like no room to a JID that is not its member: <tt>&lt;item-not-found/&gt;</tt> for every request but a join, a token preview, the registration form and a passive-delivery subscribe, and its commands are not listed to it.</li>
+    <li>A room is created by <tt>&lt;create/&gt;</tt> or the command, and by a presence only where the policy says so; otherwise a presence to an unknown address MUST be answered <tt>&lt;item-not-found/&gt;</tt> and SHOULD say in its text how rooms are created.</li>
+    <li>A private room MUST look like no room to a JID that is not its member: <tt>&lt;item-not-found/&gt;</tt> for every request but a join, a token preview, the registration form, <tt>&lt;consent/&gt;</tt>, a passive-delivery subscribe and, where its join model is <tt>open</tt>, a disco#info without a node; its commands are not listed to it. It answers a JID that it bans as it answers a stranger, except where the <link url='#join-native'>order of the join's checks</link> says otherwise.</li>
+    <li>What one session sends to one address MUST be answered in the order it was sent: a disco#info is answered before the self-presence of a join sent after it. A client MAY rely on it to know a room's mode before it writes the first line.</li>
     <li>Until its state is loaded a service MUST answer every request with a type <tt>wait</tt> error, never <tt>&lt;item-not-found/&gt;</tt>, so clients do not drop bookmarks.</li>
     <li>The service bounds every text it stores (nick, name, description, category, reason, label, title) and MUST refuse longer values rather than truncate.</li>
-    <li>Membership, hats, overwrites, bans, invitations, subscriptions and the archive MUST be durable; a restart loses sessions only.</li>
+    <li>Membership, hats, overwrites, bans, invitations, subscriptions with their origin, the rules of default subscriptions and the archive MUST be durable; a restart loses sessions only.</li>
     <li>Entity capabilities are self-declared. The requirements gate keeps a client out of a channel it cannot use; it is a compatibility measure, not a security boundary, and the protocol a channel requires MUST make its own guarantees.</li>
     <li>A client MUST NOT rely on the structure of JIDs: the room of a channel, the kind of a channel and the channels of a room come from discovery and the channel node.</li>
   </ul>
 </section1>
 
 <section1 topic='Implementation Notes' anchor='impl'>
-  <p>The reference implementation speaks this wire with the namespaces <tt>https://ns.another.im/mux/0</tt>, <tt>https://ns.another.im/mux/perm/0</tt> and <tt>https://ns.another.im/mux/policy/0</tt> in place of <tt>urn:xmpp:mux-chat:0</tt>, <tt>urn:xmpp:mux-chat:perm:0</tt> and <tt>urn:xmpp:mux-chat:policy:0</tt>, the built-in hats under <tt>https://ns.another.im/mux/hat/</tt> in place of <tt>urn:xmpp:mux-chat:hat:</tt>, and every <tt>#fragment</tt> form type and command node under those, until this document is accepted. The two are the same wire; only the namespace strings differ.</p>
+  <p>The reference implementation, MUX, speaks this wire with the namespaces <tt>https://ns.another.im/mux/0</tt>, <tt>https://ns.another.im/mux/perm/0</tt>, <tt>https://ns.another.im/mux/policy/0</tt> and <tt>https://ns.another.im/mux/clear/0</tt> in place of <tt>urn:xmpp:mux-chat:0</tt>, <tt>urn:xmpp:mux-chat:perm:0</tt>, <tt>urn:xmpp:mux-chat:policy:0</tt> and <tt>urn:xmpp:mux-chat:clear:0</tt>, the built-in hats under <tt>https://ns.another.im/mux/hat/</tt> in place of <tt>urn:xmpp:mux-chat:hat:</tt>, and every <tt>#fragment</tt> form type and command node under those, until this document is accepted. The two are the same wire; only the namespace strings differ. Fields and channels it has beyond this document are extensions a client passes over.</p>
   <p>A service MAY derive the occupant id as the first 24 characters of <tt>base64url(HMAC-SHA256(key, room-id || 0x00 || bare-jid))</tt> under a key of its own, which gives one id per (member, room) with no table.</p>
-  <p>A service MAY keep a hidden text channel per room as its moderation log, visible to the moderator hat; its format is not part of this document. Features of the catalogue whose wire is defined elsewhere (timeouts, slow mode, pins, polls) are evaluated by the permission algorithm here and placed by their own documents.</p>
+  <p>A service MAY keep a hidden text channel per room as its log, seen by the holders of <tt>view-audit-log</tt> whatever that channel's overwrites say; its format is not part of this document.</p>
   <p>Clients that cache disco#info by &xep0390; rely on the answer being the same for everyone; the per-requester part of a member's standing is therefore in <tt>&lt;permissions/&gt;</tt>, not in disco.</p>
+  <p>The list of what an encrypted channel takes in the clear was drawn from what deployed clients send without a body. A service does well to log the name of an element it refuses, never its content: a new harmless extension then shows itself and can be added.</p>
+</section1>
+
+<section1 topic='Accessibility Considerations' anchor='access'>
+  <p>Whether a channel is encrypted, and what a hat means, ought to be told in words and not by color or icon alone. The order of the member list and of the channels is the service's, so a client that reads them out can follow it.</p>
 </section1>
 
 <section1 topic='Internationalization Considerations' anchor='i18n'>
-  <p>Names, descriptions, categories and hat titles are free text in any script. Nicks are compared after NFC normalization and case folding, and MUST be valid resourceparts under &rfc7622;. Catalogue labels carry <tt>xml:lang</tt>. Slugs are ASCII by definition and are addresses, not names.</p>
+  <p>Names, descriptions, categories and hat titles are free text in any script. Nicks are compared after NFC normalization, case folding and white-space folding, and MUST be valid resourceparts under &rfc7622;. Catalogue labels carry <tt>xml:lang</tt>. Slugs are ASCII by definition and are addresses, not names.</p>
 </section1>
 
 <section1 topic='Security Considerations' anchor='security'>
   <ul>
     <li>The service stamps identity; it trusts no client-asserted element (<link url='#rules'>Business Rules</link>). Occupant ids MUST be unlinkable across rooms.</li>
-    <li>Real JIDs reach only holders of <tt>view-jids</tt>, in presence, affiliation lists, the member list and hat listings alike.</li>
-    <li>Tokens are stored hashed and compared in constant time; each admits a JID once; a ban beats a token; previews and redemptions are rate-limited per JID and domain. A token's power is the creator's at redemption, not at issue. The token is the invitation's whole secret and travels only in the <tt>xmpp:</tt> URI: a client SHOULD NOT write the URI into logs or hand it to a third-party service such as a link preview, and the service MUST NOT echo the token text after issuing it.</li>
+    <li>In clear channels real JIDs reach only holders of <tt>view-jids</tt>, in presence, affiliation lists, the member list, the archive and hat listings alike. In an encrypted channel, an encrypted lobby included, every member who sees the channel sees the JIDs of all others who do: encryption with &xep0384; is not possible without. Whoever creates a room or opens a channel ought to be told.</li>
+    <li>The service holds no key of an encrypted channel, but it decides who is in it: a dishonest service could add a recipient. The trust in devices that XEP-0384 describes is the protection, and a client shows a new member's devices as new. The mode's mark comes from the same service, which is why a client keeps the first mode it learns and never writes in the clear to an address it knows as encrypted (<link url='#e2ee-clients'>Rules for clients</link>).</li>
+    <li>In an encrypted channel the service still sees the subject, reactions, retractions, who writes, when and to which channel. Mentions inside the encryption reach nobody who is subscribed at <tt>mentions</tt>.</li>
+    <li>Tokens are stored hashed and compared in constant time; each admits a JID once; a ban beats a token; failed previews, redemptions and revocations are rate-limited per JID and domain. A token's power is the creator's at redemption, not at issue. The token is the invitation's whole secret and travels only in the <tt>xmpp:</tt> URI: a client SHOULD NOT write the URI into logs or hand it to a third-party service such as a link preview, and the service MUST NOT echo the token text after issuing it.</li>
     <li>The hierarchy prevents escalation: nobody acts on a peer or a superior, grants what it lacks, or grants itself anything, owners excepted.</li>
-    <li>Guests are self-declared; this is safe only while the guest hat holds a subset of what <tt>everyone</tt> holds in every scope, which a room that tunes its built-in hats MUST keep. A ban of a guest whose JID is an anonymous login lasts for that login only; what keeps such guests out is the room's <tt>guests</tt> setting, its join model and a revoked invitation, and whatever the host server demands before an anonymous session (rate limits, a &xep0158; proof of work).</li>
-    <li>Knocks, invitations, previews, redemptions and nick changes are bounded per JID, per domain and per room; a service MUST answer <tt>&lt;resource-constraint/&gt;</tt> beyond its bounds rather than queue without limit.</li>
-    <li>Nothing a user wrote is deleted by moderation; tombstones keep the id. A service that drops rows after <tt>history-days</tt> does so by the owners' setting, which disco shows.</li>
-    <li>Operators of a host server MUST bind the service to its domain (the component's <tt>hosts</tt>); a component that may claim any domain can impersonate rooms.</li>
-    <li>A member reads in a channel only while it holds <tt>view</tt> there; hidden channels answer <tt>&lt;item-not-found/&gt;</tt> and are absent from the channel node, so their existence does not leak.</li>
+    <li>Guests are self-declared; this is safe only while the guest hat holds a subset of what <tt>everyone</tt> holds in every scope, which a room that tunes its built-in hats MUST keep. A ban of a guest whose JID is an anonymous login lasts for that login only; what keeps such guests out is the room's <tt>guests</tt> setting, its join model and a revoked invitation, and whatever the host server demands before an anonymous session.</li>
+    <li>Knocks, invitations, failed tries of a token and additions of members are bounded per JID, per domain or per room; a service MUST answer <tt>&lt;resource-constraint/&gt;</tt> beyond its bounds rather than queue without limit. It SHOULD bound nick changes too, each of which is an archived event.</li>
+    <li>Moderation and retraction replace the content in the archive by a tombstone that keeps the id. A service that drops rows after <tt>history-days</tt> does so by the owners' setting, which disco shows.</li>
+    <li>Operators of a host server MUST bind the service to its domain; a component that may claim any domain can impersonate rooms.</li>
+    <li>Default subscriptions let a holder of <tt>manage-channels</tt> make a room louder for its members; they grant nothing, deliver only what each member may read, and every member can override them, so they are a matter of etiquette rather than of access. The rules are visible to the room's members.</li>
+    <li>A member reads in a channel only while it holds <tt>view</tt> there; hidden channels answer <tt>&lt;item-not-found/&gt;</tt>, are absent from the channel node and are not counted in the disco#info of those who do not see them, so their existence does not leak.</li>
     <li>The requirements gate is not a security boundary (<link url='#rules'>Business Rules</link>): a client that misstates its capabilities is admitted to a channel it cannot use, and the protocol the channel requires must withstand that.</li>
+    <li>Where <tt>create-by-presence</tt> is on, whoever joins an unused address owns the room there. A service that takes the place of another ought to keep the addresses that were in use there from being created anew.</li>
   </ul>
 </section1>
 
 <section1 topic='Privacy Considerations' anchor='privacy'>
   <ul>
-    <li>The service sees everything in a text channel: every message, who sent it, when, and who subscribed to what. End-to-end encryption is the business of the protocol a channel requires, not of this document.</li>
+    <li>The service sees everything in a clear channel: every message, who sent it, when, and who subscribed to what. In an encrypted channel it sees what <link url='#security'>Security Considerations</link> lists and no content.</li>
+    <li>A member of a room with an encrypted channel it may see shows its real JID to everyone else who sees that channel, guests with an account included. A client SHOULD make this known before the user joins such a room; <tt>muc_nonanonymous</tt> tells it.</li>
     <li>Passive delivery puts the message, with the channel's and the sender's nick, in a normal message to the member's bare JID: the member's home server sees and stores it as it does any message, and a push service may see what the home server forwards.</li>
-    <li>A member list names members by occupant id and nick; the real JID is shown only to <tt>view-jids</tt> holders, and the lists a MUC client reads follow the same rule. Membership events in the archive name members by occupant id and nick, so a departed member's name stays readable but its JID is not revealed.</li>
+    <li>A member list names members by occupant id and nick; the real JID is shown only as the rules above say, and the lists a MUC client reads follow the same rule. Membership events in the archive name members by occupant id and nick, so a departed member's name stays readable but its JID is not revealed.</li>
     <li>An occupant id is stable for as long as the membership and its tombstone last, so a member's messages in one room are linkable to each other, by design, and not to the same JID's messages in another room.</li>
     <li>A token's redeemers are recorded, so the room's administrators learn which JID followed which invitation.</li>
   </ul>
@@ -752,6 +1041,7 @@
       <li><tt>urn:xmpp:mux-chat:0</tt></li>
       <li><tt>urn:xmpp:mux-chat:perm:0</tt></li>
       <li><tt>urn:xmpp:mux-chat:policy:0</tt></li>
+      <li><tt>urn:xmpp:mux-chat:clear:0</tt></li>
     </ul>
     <p>Upon advancement of this specification from a status of Experimental to a status of Draft, the &REGISTRAR; shall add the foregoing namespaces to the registry located at &NAMESPACES;, as described in Section 4 of &xep0053;.</p>
   </section2>
@@ -769,6 +1059,17 @@
 <var>
   <name>urn:xmpp:mux-chat:0#create</name>
   <desc>The requesting entity may create a room at this MUX service now, without a token.</desc>
+  <doc>XEP-xxxx</doc>
+</var>
+<var>
+  <name>urn:xmpp:mux-chat:0#default-subscriptions</name>
+  <desc>The MUX service or room supports default subscriptions.</desc>
+  <doc>XEP-xxxx</doc>
+</var>
+<var>
+  <name>urn:xmpp:mux-chat:clear:0</name>
+  <desc>On a MUX service or room: channels without end-to-end encryption may be created.
+  On a channel: it is one. In the requires field of a channel: the same.</desc>
   <doc>XEP-xxxx</doc>
 </var>]]></code>
   </section2>
@@ -788,6 +1089,9 @@
   <field var='create' type='list-multi' label='Who may create rooms'/>
   <field var='local-domains' type='text-multi' label='The domains "local" means'/>
   <field var='max-rooms-per-user' type='text-single' label='Rooms one user may have created (0: no bound)'/>
+  <field var='clear-channels' type='boolean' label='Clear channels may be created'/>
+  <field var='encrypted-lobby' type='boolean' label='A lobby may be encrypted'/>
+  <field var='create-by-presence' type='boolean' label='A join of an unused address creates a room'/>
   <field var='create-challenge' type='list-single' label='Challenge at creation'/>
   <field var='slug-max-length' type='text-single' label='Longest address'/>
   <field var='invite-max-lifetime' type='text-single' label='Longest invitation lifetime, seconds'/>
@@ -807,6 +1111,7 @@
   <field var='invite-create' type='text-single' label='Who may issue invitations'/>
   <field var='guests' type='boolean' label='Guests may join'/>
   <field var='template' type='list-single' label='Channels the room starts with'/>
+  <field var='encryption' type='list-single' label='Mode of the lobby'/>
   <field var='history' type='list-single' label='History policy of the lobby'/>
   <field var='history-days' type='text-single' label='Days the lobby keeps a message (0: for ever)'/>
   <field var='creation-token' type='text-single' label='Creation token'/>
@@ -827,7 +1132,8 @@
   <field var='position' type='text-single' label='Position'/>
   <field var='history' type='list-single' label='History policy'/>
   <field var='history-days' type='text-single' label='Days the archive keeps a message (0: for ever)'/>
-  <field var='requires' type='list-multi' label='Features a client needs'/>
+  <field var='requires' type='list-multi' label='The mode, or features a client needs'/>
+  <field var='encryption' type='list-single' label='Mode, in the command form'/>
 </form_type>
 
 <form_type>
@@ -836,6 +1142,7 @@
   <desc>The result of the creation command.</desc>
   <field var='room' type='jid-single' label='The room'/>
   <field var='channels' type='jid-multi' label='Its channels'/>
+  <field var='encryption' type='text-single' label='omemo when the lobby is encrypted'/>
   <field var='invite-link' type='text-single' label='An invitation, when the template issues one'/>
 </form_type>
 
@@ -862,7 +1169,9 @@
   <field var='category' type='text-single' label='Category'/>
   <field var='history' type='list-single' label='History policy'/>
   <field var='history-days' type='text-single' label='Days the archive keeps a message (0: for ever)'/>
-  <field var='requires' type='list-multi' label='Features a client needs'/>
+  <field var='requires' type='list-multi' label='The mode, or features a client needs'/>
+  <field var='encryption' type='list-single' label='Mode of the lobby'/>
+  <field var='guest-jids' type='boolean' label='Guests are shown the real JIDs of members'/>
 </form_type>
 
 <form_type>
@@ -878,6 +1187,9 @@
   <field var='inviter' type='text-single' label='Nick of the inviter'/>
   <field var='scope' type='jid-single' label='The room or channel the invitation opens'/>
   <field var='expire' type='text-single' label='When the invitation expires'/>
+  <field var='grant' type='text-single' label='Affiliation the invitation gives'/>
+  <field var='hats' type='list-multi' label='Hats the invitation gives'/>
+  <field var='encryption' type='text-single' label='omemo when the lobby is encrypted'/>
 </form_type>
 
 <form_type>
@@ -895,6 +1207,20 @@
   <field var='lifetime' type='text-single' label='Lifetime, seconds'/>
   <field var='uses' type='text-single' label='Uses (0: no bound)'/>
   <field var='label' type='text-single' label='Label'/>
+</form_type>
+
+<form_type>
+  <name>urn:xmpp:mux-chat:0#update</name>
+  <doc>XEP-xxxx</doc>
+  <desc>Changing settings by command: the fields of #roomconfig or #channelconfig that apply.</desc>
+</form_type>
+
+<form_type>
+  <name>urn:xmpp:mux-chat:0#delete</name>
+  <doc>XEP-xxxx</doc>
+  <desc>Destroying a room or channel by command.</desc>
+  <field var='confirm' type='boolean' label='Delete it for everyone'/>
+  <field var='reason' type='text-single' label='Reason'/>
 </form_type>]]></code>
     <p>This specification also adds the following fields to the form type <tt>urn:xmpp:hats:commands</tt> defined by &xep0317;:</p>
     <code><![CDATA[
@@ -905,8 +1231,20 @@
   <field var='mux#hat_position' type='text-single' label='Position'/>
   <field var='mux#hat_mentionable' type='boolean' label='Mentionable'/>
   <field var='mux#hat_hoist' type='boolean' label='Shown as a group in the member list'/>
+  <field var='mux#nick' type='text-single' label='Nick of the wearer'/>
+  <field var='mux#occupant_id' type='text-single' label='Occupant id of the wearer'/>
 </form_type>]]></code>
   </section2>
+</section1>
+
+<section1 topic='Design Considerations' anchor='design'>
+  <ul>
+    <li><em>Nothing is asked of the home server.</em> &xep0369; keeps membership on the participant's server; a room of this document keeps it itself and delivers to the bare JID with ordinary messages, which every server routes, stores and pushes. The wire of that delivery is one that servers and clients already have.</li>
+    <li><em>The room is also its first channel.</em> A room JID that is no chat would be a dead address to every XEP-0045 client. The price is that the lobby cannot be hidden from a member who is to see the room.</li>
+    <li><em>Several channels, one occupant id.</em> With an id per channel a mention, a ban or a member list could not span the room.</li>
+    <li><em>The mode is fixed.</em> A channel that could be switched would hold an archive that part of its readers cannot read, and a switch to the clear would be a downgrade that a client cannot tell from an attack.</li>
+    <li><em>Encryption is the default and the exception carries the mark.</em> A client that misses the mark of a clear channel encrypts needlessly and is refused in words; a client that missed the mark of an encrypted one would write in the clear.</li>
+  </ul>
 </section1>
 
 <section1 topic='XML Schema' anchor='schema'>
@@ -948,8 +1286,15 @@
         <xs:element ref='invite' minOccurs='0'/>
       </xs:sequence>
       <xs:attribute name='room' type='xs:string' use='required'/>
+      <xs:attribute name='encryption' type='encryption' use='optional'/>
     </xs:complexType>
   </xs:element>
+  <xs:simpleType name='encryption'>
+    <xs:restriction base='xs:NCName'>
+      <xs:enumeration value='omemo'/>
+      <xs:enumeration value='none'/>
+    </xs:restriction>
+  </xs:simpleType>
   <xs:element name='destroy'>
     <xs:complexType>
       <xs:sequence><xs:element name='reason' type='xs:string' minOccurs='0'/></xs:sequence>
@@ -977,6 +1322,7 @@
         <xs:element ref='subscriptions'/>
         <xs:element ref='mam:metadata' xmlns:mam='urn:xmpp:mam:2' minOccurs='0' maxOccurs='unbounded'/>
       </xs:sequence>
+      <xs:attribute name='encryption' type='encryption' use='optional'/>
     </xs:complexType>
   </xs:element>
   <xs:element name='guest' type='empty'/>
@@ -992,7 +1338,7 @@
   <xs:element name='subscribe'>
     <xs:complexType>
       <xs:attribute name='channel' type='xs:string' use='required'/>
-      <xs:attribute name='level' type='level' use='required'/>
+      <xs:attribute name='level' type='subscribeLevel' use='required'/>
     </xs:complexType>
   </xs:element>
   <xs:element name='update-subscription'>
@@ -1007,6 +1353,15 @@
           <xs:complexType>
             <xs:attribute name='channel' type='xs:string' use='required'/>
             <xs:attribute name='level' type='level' use='required'/>
+            <xs:attribute name='origin' use='optional'>
+              <xs:simpleType>
+                <xs:restriction base='xs:NCName'>
+                  <xs:enumeration value='explicit'/>
+                  <xs:enumeration value='default'/>
+                </xs:restriction>
+              </xs:simpleType>
+            </xs:attribute>
+            <xs:attribute name='hat' type='xs:anyURI' use='optional'/>
           </xs:complexType>
         </xs:element>
       </xs:sequence>
@@ -1017,9 +1372,37 @@
       <xs:enumeration value='all'/>
       <xs:enumeration value='mentions'/>
       <xs:enumeration value='none'/>
-      <xs:enumeration value='presence'/>
     </xs:restriction>
   </xs:simpleType>
+  <xs:simpleType name='subscribeLevel'>
+    <xs:union memberTypes='level'>
+      <xs:simpleType>
+        <xs:restriction base='xs:NCName'><xs:enumeration value='default'/></xs:restriction>
+      </xs:simpleType>
+    </xs:union>
+  </xs:simpleType>
+  <xs:element name='default-subscriptions'>
+    <xs:complexType>
+      <xs:sequence>
+        <xs:element name='rule' minOccurs='0' maxOccurs='unbounded'>
+          <xs:complexType>
+            <xs:attribute name='hat' type='xs:anyURI' use='required'/>
+            <xs:attribute name='category' type='xs:string' use='optional'/>
+            <xs:attribute name='level' use='required'>
+              <xs:simpleType>
+                <xs:restriction base='xs:NCName'>
+                  <xs:enumeration value='all'/>
+                  <xs:enumeration value='mentions'/>
+                  <xs:enumeration value='none'/>
+                </xs:restriction>
+              </xs:simpleType>
+            </xs:attribute>
+          </xs:complexType>
+        </xs:element>
+      </xs:sequence>
+      <xs:attribute name='version' type='xs:string' use='optional'/>
+    </xs:complexType>
+  </xs:element>
 
   <xs:element name='participants'>
     <xs:complexType>
@@ -1099,6 +1482,7 @@
       <xs:attribute name='kind' type='xs:NCName' use='required'/>
       <xs:attribute name='position' type='xs:nonNegativeInteger' use='required'/>
       <xs:attribute name='category' type='xs:string' use='optional'/>
+      <xs:attribute name='encryption' type='encryption' use='optional'/>
     </xs:complexType>
   </xs:element>
 
@@ -1157,7 +1541,6 @@
       <xs:attribute name='version' type='xs:string' use='required'/>
       <xs:attribute name='allow' type='permissions' use='required'/>
       <xs:attribute name='affiliation' type='xs:NCName' use='required'/>
-      <xs:attribute name='until' type='xs:dateTime' use='optional'/>
     </xs:complexType>
   </xs:element>
   <xs:element name='overwrites'>
@@ -1208,6 +1591,21 @@
         </xs:element>
       </xs:sequence>
     </xs:complexType>
+  </xs:element>
+</xs:schema>
+]]></code>
+  <code><![CDATA[
+<?xml version='1.0' encoding='UTF-8'?>
+<xs:schema xmlns:xs='http://www.w3.org/2001/XMLSchema'
+           targetNamespace='urn:xmpp:mux-chat:clear:0' xmlns='urn:xmpp:mux-chat:clear:0'
+           elementFormDefault='qualified'>
+
+  <xs:element name='clear'>
+    <xs:simpleType>
+      <xs:restriction base='xs:string'>
+        <xs:enumeration value=''/>
+      </xs:restriction>
+    </xs:simpleType>
   </xs:element>
 </xs:schema>
 ]]></code>
