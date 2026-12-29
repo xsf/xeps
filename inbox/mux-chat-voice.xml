@@ -1,0 +1,598 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<!DOCTYPE xep SYSTEM 'xep.dtd' [
+  <!ENTITY % ents SYSTEM 'xep.ent'>
+%ents;
+]>
+<?xml-stylesheet type='text/xsl' href='xep.xsl'?>
+<xep>
+<header>
+  <title>MUX Voice Channels</title>
+  <abstract>This specification adds voice channels to Multi-User eXchange rooms: standing calls, encrypted end to end, on a conference server outside XMPP that the MUX service admits members to by a URL and a token, whose participants it publishes on a pubsub node, and whose moderation it fronts. The media protocol is out of scope.</abstract>
+  &LEGALNOTICE;
+  <number>xxxx</number>
+  <status>ProtoXEP</status>
+  <type>Standards Track</type>
+  <sig>Standards</sig>
+  <approver>Council</approver>
+  <dependencies>
+    <spec>XMPP Core</spec>
+    <spec>RFC 5869</spec>
+    <spec>RFC 7748</spec>
+    <spec>XEP-0004</spec>
+    <spec>XEP-0030</spec>
+    <spec>XEP-0045</spec>
+    <spec>XEP-0059</spec>
+    <spec>XEP-0060</spec>
+    <spec>XEP-0082</spec>
+    <spec>XEP-0128</spec>
+    <spec>XEP-0172</spec>
+    <spec>XEP-0334</spec>
+    <spec>XEP-0421</spec>
+    <spec>XEP-0482</spec>
+    <spec>XEP-xxxx</spec>
+  </dependencies>
+  <supersedes/>
+  <supersededby/>
+  <shortname>mux-chat-voice</shortname>
+  <author>
+    <firstname>Paavel</firstname>
+    <surname>A.</surname>
+    <email>pd@narayana.im</email>
+    <jid>pd@narayana.im</jid>
+  </author>
+  <revision>
+    <version>0.0.1</version>
+    <date>2026-12-28</date>
+    <initials>pa</initials>
+    <remark><p>First draft.</p></remark>
+  </revision>
+</header>
+
+<section1 topic='Introduction' anchor='intro'>
+  <p>A voice channel is a standing call that members of a MUX room drop into: everyone who may see the channel sees who is in it without joining the media, and moderators mute, deafen, move and disconnect there. The MUX service has no media server of its own. A voice channel is one room on a <em>conference server</em> that the client reaches by a URL and a token; the service is the token authority, the occupancy publisher and the moderation front. What the client and the conference server say to each other is not defined here: a service names the transport in discovery, and a client that does not speak it shows the channel as one it cannot enter. The media are encrypted between the participants, so that the conference server does not hear the call.</p>
+  <p>This document extends the Multi-User eXchange framework (XEP-xxxx, shortname <tt>mux-chat</tt>, called "the framework" below) with the channel kind <tt>voice</tt>, its form, its options at creation, five IQs and one pubsub node in the namespace <tt>urn:xmpp:mux-chat:voice:0</tt>. The permissions it uses - <tt>connect</tt>, <tt>speak</tt>, <tt>video</tt>, <tt>share-screen</tt>, <tt>mute-members</tt>, <tt>move-members</tt>, <tt>request-to-speak</tt> - are in the framework's catalogue and evaluated by its algorithm.</p>
+  <p>&xep0482; invites to a call, &xep0272; and Jingle conferences describe calls whose sessions are negotiated over XMPP. Here nothing is negotiated over XMPP: the conference server's own protocol does that, and XMPP carries admission, presence in the call, moderation and keys.</p>
+</section1>
+
+<section1 topic='Requirements' anchor='reqs'>
+  <ul>
+    <li>Who is in a call is visible to whoever may see the channel, without presence and after a reconnect.</li>
+    <li>The service admits by the room's permissions, and what it admits the conference server enforces.</li>
+    <li>Moderation is persistent: a server mute or a ban holds across leaving, rejoining and restarts.</li>
+    <li>The conference server never learns a JID.</li>
+    <li>The media are encrypted between the participants, with keys that the conference server is not given.</li>
+    <li>The media protocol is replaceable.</li>
+  </ul>
+</section1>
+
+<section1 topic='Conventions' anchor='conventions'>
+  <p>The key words "MUST", "MUST NOT", "REQUIRED", "SHALL", "SHALL NOT", "SHOULD", "SHOULD NOT", "RECOMMENDED", "NOT RECOMMENDED", "MAY", and "OPTIONAL" in this document are to be interpreted as described in &rfc2119; and &rfc8174; when, and only when, they appear in all capitals.</p>
+  <p>Terms not defined here (service, room, channel, member, guest, occupant id, hat, permission, the hierarchy) are the framework's. Where a rule is stated without a keyword it describes what the service does; such statements are normative for the service. Ids, keys and tokens in examples are illustrative.</p>
+</section1>
+
+<section1 topic='Glossary' anchor='glossary'>
+  <dl>
+    <di><dt>Conference server</dt><dd>The server that carries media, outside XMPP, reached by a URL.</dd></di>
+    <di><dt>Token</dt><dd>What the conference server accepts for one connection: issued by the service, bound to the member's occupant id and to the grants its permissions give.</dd></di>
+    <di><dt>Participant</dt><dd>A member the conference server lists in the call; one item of the occupancy node.</dd></di>
+    <di><dt>Call key</dt><dd>An X25519 key pair a client makes for one call; its public half is in the participant's item.</dd></di>
+    <di><dt>Frame key</dt><dd>The random key a participant encrypts its media frames with, sealed to each other participant's call key.</dd></di>
+    <di><dt>Stage channel</dt><dd>A voice channel where only speakers publish and the audience raises hands.</dd></di>
+  </dl>
+</section1>
+
+<section1 topic='Discovery' anchor='disco'>
+  <p>A voice channel is a channel of kind <tt>voice</tt>: listed in the room's channel node with <tt>&lt;channel kind='voice'/&gt;</tt>, never in disco#items of the service (which lists text channels for MUC clients). Its disco#info MUST carry the identity <tt>conference/audio-video</tt>, the features <tt>urn:xmpp:mux-chat:0</tt>, <tt>urn:xmpp:mux-chat:voice:0</tt>, <tt>urn:xmpp:occupant-id:0</tt> and <tt>urn:xmpp:spaces:0</tt>, the framework's two forms, and a form of type <tt>urn:xmpp:mux-chat:voice:0#info</tt>. Whether it also has the face of a text channel depends on its <link url='#chat'>chat</link>.</p>
+  <example caption='A voice channel&apos;s disco#info (the framework&apos;s forms and the features of the chat left out)'><![CDATA[
+<iq type='result' from='verona.lounge@mux.example.org' to='juliet@example.org/balcony' id='d1'>
+  <query xmlns='http://jabber.org/protocol/disco#info'>
+    <identity category='conference' type='text' name='Verona · Lounge'/>
+    <identity category='conference' type='audio-video' name='Verona · Lounge'/>
+    <feature var='http://jabber.org/protocol/muc'/>
+    <feature var='urn:xmpp:mux-chat:0'/>
+    <feature var='urn:xmpp:mux-chat:voice:0'/>
+    <feature var='urn:xmpp:occupant-id:0'/>
+    <feature var='urn:xmpp:spaces:0'/>
+    <x xmlns='jabber:x:data' type='result'>
+      <field var='FORM_TYPE' type='hidden'><value>urn:xmpp:mux-chat:voice:0#info</value></field>
+      <field var='voice#room' type='jid-single'><value>verona@mux.example.org</value></field>
+      <field var='voice#transport'><value>livekit</value></field>
+      <field var='voice#participants'><value>3</value></field>
+      <field var='voice#max'><value>25</value></field>
+      <field var='voice#video' type='boolean'><value>1</value></field>
+      <field var='voice#screen' type='boolean'><value>1</value></field>
+      <field var='voice#stage' type='boolean'><value>0</value></field>
+      <field var='voice#e2ee'><value>pairwise</value></field>
+      <field var='voice#chat' type='boolean'><value>1</value></field>
+    </x>
+  </query>
+</iq>]]></example>
+  <table caption='The form urn:xmpp:mux-chat:voice:0#info'>
+    <tr><th>Field</th><th>Meaning</th></tr>
+    <tr><td><tt>voice#room</tt></td><td>the room the channel belongs to</td></tr>
+    <tr><td><tt>voice#transport</tt></td><td>the media protocol the conference server speaks, by a registered name (<link url='#registrar-transports'>Transports</link>); <tt>none</tt> while the service has no conference server, and a <tt>&lt;join/&gt;</tt> is then refused</td></tr>
+    <tr><td><tt>voice#participants</tt></td><td>how many are in the call now: the occupancy node's items</td></tr>
+    <tr><td><tt>voice#max</tt></td><td>the most participants</td></tr>
+    <tr><td><tt>voice#video</tt>, <tt>voice#screen</tt></td><td>whether cameras and screen sharing are allowed</td></tr>
+    <tr><td><tt>voice#stage</tt></td><td>1: a stage channel</td></tr>
+    <tr><td><tt>voice#e2ee</tt></td><td>the media encryption: <tt>pairwise</tt> (<link url='#e2ee'>Media Encryption</link>). Another value names another way to exchange the keys and is defined by the document that defines it; there is no value for a call in the clear</td></tr>
+    <tr><td><tt>voice#chat</tt></td><td>1: the channel has a chat (<link url='#chat'>The Channel's Chat</link>); 0 or absent: none</td></tr>
+  </table>
+  <p>The conference server's URL is not in discovery; it comes with the token.</p>
+  <p>At creation and update a voice channel takes, in the framework's <tt>#channelconfig</tt> form, the fields <tt>voice-max</tt> (1 to 250, default 25), <tt>voice-video</tt>, <tt>voice-screen</tt>, <tt>voice-stage</tt> and <tt>voice-chat</tt> (booleans, default 1, 1, 0, 1); a value out of range, or any of them on a channel of another kind, is <tt>&lt;bad-request/&gt;</tt>. A service MAY have a lower bound of participants for every call, which <tt>voice#max</tt> then shows. There is no option for the encryption. A changed option applies to tokens issued from then on, and the service brings the participants in the call into line.</p>
+</section1>
+
+<section1 topic='Joining' anchor='join'>
+  <p>A member joins the call by a <tt>&lt;join/&gt;</tt> to the channel JID that carries its device's call key, <tt>&lt;key pub='…'/&gt;</tt> (<link url='#e2ee'>Media Encryption</link>). The result gives the conference server's <tt>url</tt>, a <tt>token</tt> for one connection, the member's <tt>identity</tt> there (its occupant id in the room, the same its messages carry), the conference server's <tt>room</tt> name (informative), when the token <tt>expires</tt> for a new connection, and the <tt>e2ee</tt> in force. The client connects to <tt>url</tt> with <tt>token</tt> by the transport named in discovery.</p>
+  <example caption='Juliet joins the lounge'><![CDATA[
+<iq type='set' to='verona.lounge@mux.example.org' id='j1'>
+  <join xmlns='urn:xmpp:mux-chat:voice:0'>
+    <key pub='3p7bfXt9wbTTW2HC7OQ1Nz+DQ8hbeGdNrfx+FG+IK08='/>
+  </join>
+</iq>
+
+<iq type='result' from='verona.lounge@mux.example.org' to='juliet@example.org/balcony' id='j1'>
+  <join xmlns='urn:xmpp:mux-chat:voice:0'
+        url='wss://sfu.example.org'
+        token='eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJkZDcyNjAzZCJ9.5Qx3n2vY8sK1pL7aR4eT9uW0zC6bN3mF'
+        identity='dd72603dXh3o6qK2pL9sW1Yz'
+        room='3vU3sYqgX0h3f1yGJm1qH0U3rI7Vb1Hj0N3C0f6dQ5E'
+        expires='2026-11-23T12:01:00Z'
+        e2ee='pairwise'/>
+</iq>]]></example>
+  <p>The service MUST check, in this order, and answer the first failure:</p>
+  <ol>
+    <li>the channel is a live voice channel the requester may see, else <tt>&lt;item-not-found/&gt;</tt>, as discovery says;</li>
+    <li>the requester is a member or a guest of the room, else <tt>&lt;forbidden/&gt;</tt> with <tt>&lt;not-member/&gt;</tt>;</li>
+    <li>it holds <tt>connect</tt> there, else <tt>&lt;forbidden/&gt;</tt>;</li>
+    <li>it is not voice-banned in the channel, else <tt>&lt;forbidden/&gt;</tt> with <tt>&lt;banned/&gt;</tt>, whose <tt>until</tt> names the ban's end when it has one;</li>
+    <li>the call is not full: the participants and the tokens issued lately that have not connected, the requester not counted, are fewer than <tt>voice#max</tt>, else <tt>&lt;not-allowed/&gt;</tt> with <tt>&lt;channel-full/&gt;</tt>;</li>
+    <li>the join carries a well-formed call key, else <tt>&lt;not-acceptable/&gt;</tt> with <tt>&lt;key-required/&gt;</tt>;</li>
+    <li>the session may use the channel (the framework's requirements gate), else <tt>&lt;not-acceptable/&gt;</tt> with <tt>&lt;requires/&gt;</tt>;</li>
+    <li>the requester is under the service's rate of joins, else <tt>&lt;resource-constraint/&gt;</tt> of type <tt>wait</tt>;</li>
+    <li>the conference server is configured and answers, else <tt>&lt;service-unavailable/&gt;</tt> of type <tt>wait</tt> with <tt>&lt;sfu-down/&gt;</tt>.</li>
+  </ol>
+  <p>When asking the conference server took time, the service MUST make the first five checks again before it issues the token. The application conditions are in this namespace.</p>
+  <p>The token's grants follow the permissions, not the request: publishing a microphone needs <tt>speak</tt>, a camera <tt>video</tt> and <tt>voice#video</tt>, a screen <tt>share-screen</tt> and <tt>voice#screen</tt>; a server mute takes a source away and a server deafening takes subscribing away.</p>
+  <p><em>Guests.</em> A requester that is no member of the room MAY ask to join as a guest by putting the framework's <tt>&lt;guest/&gt;</tt> (and a <tt>&lt;nick/&gt;</tt>) in the <tt>&lt;join/&gt;</tt>: it is admitted to the room as the framework's guest join without a token would admit it, refused as that would refuse it, and then checked as above. A guest refused by those checks MUST NOT be left in the room.</p>
+  <p><em>One call per room.</em> A member in another voice channel of the same room is removed from it when it joins this one. <em>One connection per member.</em> The identity is the occupant id, so a second device of one member replaces the first; the occupancy node counts members, not devices.</p>
+  <p>To leave, the client disconnects from the conference server and then, as a courtesy, sends an empty <tt>&lt;leave/&gt;</tt> to the channel JID, answered with an empty result. The service verifies with the conference server before it retracts the item; it MUST NOT remove a participant on a <tt>&lt;leave/&gt;</tt> alone, so a late leave from a replaced device does not cut the device that replaced it. A client that gives a join up before its answer sends the <tt>&lt;leave/&gt;</tt> once the answer came; it takes back the token given to that device, no other. A crashed client is caught by the conference server and by the service's reconciliation.</p>
+</section1>
+
+<section1 topic='The Occupancy Node' anchor='occupancy'>
+  <p>The channel JID serves a &xep0060; node <tt>urn:xmpp:mux-chat:voice:0#participants</tt>, published only by the service, with one item per participant whose id is the occupant id.</p>
+  <example caption='A participant item, as notified'><![CDATA[
+<message from='verona.lounge@mux.example.org' to='romeo@example.org' type='headline'>
+  <event xmlns='http://jabber.org/protocol/pubsub#event'>
+    <items node='urn:xmpp:mux-chat:voice:0#participants'>
+      <item id='dd72603dXh3o6qK2pL9sW1Yz'>
+        <participant xmlns='urn:xmpp:mux-chat:voice:0' nick='Juliet' since='2026-11-23T12:00:03Z'>
+          <occupant-id xmlns='urn:xmpp:occupant-id:0' id='dd72603dXh3o6qK2pL9sW1Yz'/>
+          <self-mute/>
+          <server-mute media='screen' by='a1b2c3d4e5f6a7b8c9d0e1f2'/>
+          <camera/>
+          <key pub='3p7bfXt9wbTTW2HC7OQ1Nz+DQ8hbeGdNrfx+FG+IK08='/>
+        </participant>
+      </item>
+    </items>
+  </event>
+</message>]]></example>
+  <table caption='A participant&apos;s children'>
+    <tr><th>Child</th><th>Meaning</th><th>Source</th></tr>
+    <tr><td><tt>nick</tt>, <tt>since</tt> (attributes)</td><td>the member's nick in the room; when the conference server saw it join</td><td>the room; the conference server</td></tr>
+    <tr><td><tt>&lt;occupant-id/&gt;</tt></td><td>the identity, as &xep0421; writes it</td><td>the service</td></tr>
+    <tr><td><tt>&lt;guest/&gt;</tt> (the framework's namespace)</td><td>the participant is a guest</td><td>the service</td></tr>
+    <tr><td><tt>&lt;key pub='…'/&gt;</tt></td><td>the call key of the device in the call</td><td>the client's <tt>&lt;join/&gt;</tt></td></tr>
+    <tr><td><tt>&lt;self-mute/&gt;</tt>, <tt>&lt;self-deaf/&gt;</tt></td><td>what the client said of itself</td><td>the client; not enforced</td></tr>
+    <tr><td><tt>&lt;server-mute by='…'/&gt;</tt></td><td>a moderator muted it; <tt>media</tt> absent for the microphone, else <tt>camera</tt> or <tt>screen</tt>; <tt>by</tt> the moderator's occupant id</td><td>the service; enforced</td></tr>
+    <tr><td><tt>&lt;server-deaf by='…'/&gt;</tt></td><td>a moderator deafened it</td><td>the service; enforced</td></tr>
+    <tr><td><tt>&lt;camera/&gt;</tt>, <tt>&lt;screen/&gt;</tt></td><td>it publishes a camera, a screen share</td><td>the conference server</td></tr>
+    <tr><td><tt>&lt;hand since='…'/&gt;</tt></td><td>it asks to speak (stage channels)</td><td>the client</td></tr>
+    <tr><td><tt>&lt;speaker/&gt;</tt></td><td>it may publish on a stage channel</td><td>the service</td></tr>
+  </table>
+  <p>A participant leaving is a retraction of its item. An item MUST NOT carry a real JID. Speaking activity is not published; it is the call's own.</p>
+  <p>Whoever may see the channel retrieves the items, paged by &xep0059;. Every member who sees the channel is subscribed by being a member; anyone else who sees it MAY subscribe. Notifications are <tt>type='headline'</tt> messages to bare JIDs. The node's configuration is readable and never written: <tt>pubsub#type</tt> is this namespace, <tt>pubsub#access_model</tt> <tt>open</tt> when everyone sees the channel and <tt>whitelist</tt> otherwise, <tt>pubsub#publish_model</tt> <tt>publishers</tt>, <tt>pubsub#notify_retract</tt>, <tt>pubsub#deliver_payloads</tt> and <tt>pubsub#persist_items</tt> set, <tt>pubsub#max_items</tt> equal to <tt>voice#max</tt>, <tt>pubsub#notification_type</tt> <tt>headline</tt>, <tt>pubsub#send_last_published_item</tt> <tt>never</tt>. Clients never publish or retract (<tt>&lt;forbidden/&gt;</tt> with <tt>&lt;publisher-not-allowed/&gt;</tt>).</p>
+  <p><em>The subscription gate.</em> A client MUST play only media whose identity is an item of the node. A participant the service did not announce is never heard.</p>
+  <section2 topic='Client-reported state' anchor='state'>
+    <p>A participant reports its own flags by <tt>&lt;state/&gt;</tt> to the channel JID, the whole state each time; an absent child is off. The service answers with an empty result and mirrors the state in the item. It is accepted from a member with an item or a fresh token (else <tt>&lt;not-allowed/&gt;</tt> with <tt>&lt;not-in-call/&gt;</tt>); a state sent before the conference server lists the participant is kept for its item. <tt>&lt;hand/&gt;</tt> is accepted only on a stage channel from a holder of <tt>request-to-speak</tt> (else <tt>&lt;not-allowed/&gt;</tt>); a speaker's hand is dropped. The service MUST bound the rate (<tt>&lt;policy-violation/&gt;</tt> of type <tt>wait</tt>). The state is the client's word: a self-mute is the client's own track mute, and only server mutes are enforced.</p>
+    <example caption='In a stage channel Juliet is muted and raises a hand'><![CDATA[
+<iq type='set' to='verona.stage@mux.example.org' id='s1'>
+  <state xmlns='urn:xmpp:mux-chat:voice:0'><self-mute/><hand/></state>
+</iq>
+
+<iq type='result' from='verona.stage@mux.example.org' to='juliet@example.org/balcony' id='s1'/>]]></example>
+  </section2>
+  <section2 topic='Stage channels' anchor='stage'>
+    <p>On a channel with <tt>voice#stage</tt> set only speakers publish. A member holding <tt>mute-members</tt> there is always a speaker; others become one by a moderator's <tt>&lt;speaker/&gt;</tt> and stop by <tt>&lt;speaker value='0'/&gt;</tt> or by leaving the call. The audience's tokens carry no publishing grant; <tt>&lt;hand/&gt;</tt> asks a moderator.</p>
+  </section2>
+</section1>
+
+<section1 topic='Media Encryption' anchor='e2ee'>
+  <p>Every call is end-to-end encrypted: each participant encrypts its media frames with a frame key of its own, and that key reaches the others sealed to each one's call key, through the channel, which is given no key to open it (but see <link url='#security'>Security Considerations</link>). This is the value <tt>pairwise</tt> of <tt>voice#e2ee</tt> and of <tt>e2ee</tt> in the join's result. How a frame key encrypts a frame is the transport's (<link url='#registrar-transports'>Transports</link>).</p>
+  <section2 topic='The call key' anchor='e2ee-key'>
+    <p>A client makes an X25519 key pair (&rfc7748;) for each call and sends the public half, base64 of 32 bytes, in its <tt>&lt;join/&gt;</tt>. The service publishes it in the participant's item and keeps the full JID that joined, the device the keys for this participant go to; a second join of the same member replaces both at once. The key belongs to the call and to no identity, so a guest encrypts as a member does.</p>
+  </section2>
+  <section2 topic='Sealing a frame key' anchor='e2ee-seal'>
+    <p>A frame key K is 32 random bytes with an index i from 0 to 255, wrapping. Sender S (occupant id <tt>s</tt>, private key a, public key A) seals it for R (occupant id <tt>r</tt>, public key B, from R's item):</p>
+    <code><![CDATA[
+k      = HKDF-SHA256(salt = "", ikm = X25519(a, B),
+                     info = "urn:xmpp:mux-chat:voice:0" || 0x00 || channel-JID || 0x00 || A || B,
+                     length = 32)
+iv     = 12 random bytes
+aad    = channel-JID || 0x00 || s || 0x00 || r || 0x00 || i
+sealed = base64(iv || AES-256-GCM(key = k, iv = iv, aad = aad, plaintext = K || more))]]></code>
+    <p>The channel's bare JID and the occupant ids are in UTF-8, i in decimal digits, A and B the 32 bytes of the public keys; the output of AES-256-GCM is the ciphertext followed by the tag of 16 bytes; HKDF is that of RFC 5869. <tt>more</tt> is empty, or bytes that another document defines: a receiver MUST take the first 32 bytes of the plaintext as K and ignore what follows when it does not know it. The sender's public key comes first in <tt>info</tt>, so a key sealed one way does not open the other way. R computes k from X25519(b, A) and the same <tt>info</tt>.</p>
+  </section2>
+  <section2 topic='Relay' anchor='e2ee-relay'>
+    <p>The sender hands the channel one sealed key per recipient. The service answers with an empty result and passes each on to its recipient's device alone, naming the sender by its occupant id itself.</p>
+    <example caption='Juliet hands out her frame key'><![CDATA[
+<iq type='set' to='verona.lounge@mux.example.org' id='k1'>
+  <keys xmlns='urn:xmpp:mux-chat:voice:0' index='3'>
+    <key to='a1b2c3d4e5f6a7b8c9d0e1f2'
+      >sRK67WuCoRccy7WJPVC9vO7pe8DO+xo8AwwBxb4Tor3FY6/7Z7b0tI2HgpNQiN1cxXt6PI+FsA8vZV5p</key>
+  </keys>
+</iq>
+
+<iq type='result' from='verona.lounge@mux.example.org' to='juliet@example.org/balcony' id='k1'/>
+
+<message from='verona.lounge@mux.example.org' to='romeo@example.org/orchard' type='headline'>
+  <keys xmlns='urn:xmpp:mux-chat:voice:0' from='dd72603dXh3o6qK2pL9sW1Yz' index='3'>
+    <key to='a1b2c3d4e5f6a7b8c9d0e1f2'
+      >sRK67WuCoRccy7WJPVC9vO7pe8DO+xo8AwwBxb4Tor3FY6/7Z7b0tI2HgpNQiN1cxXt6PI+FsA8vZV5p</key>
+  </keys>
+  <no-store xmlns='urn:xmpp:hints'/>
+</message>]]></example>
+    <ul>
+      <li>Only a member in the call, or holding a fresh token, sends (else <tt>&lt;not-allowed/&gt;</tt> with <tt>&lt;not-in-call/&gt;</tt>). A <tt>&lt;key/&gt;</tt> for the sender itself, for anyone not in the call or on the way into it, or a second one for the same recipient is dropped without an error. An <tt>index</tt> out of range is <tt>&lt;bad-request/&gt;</tt>; <tt>&lt;keys/&gt;</tt> in a channel whose <tt>voice#e2ee</tt> is not <tt>pairwise</tt> is <tt>&lt;not-acceptable/&gt;</tt>.</li>
+      <li>The service MUST bound the size of a sealed key (and SHOULD leave room for a few hundred bytes beside the 60 of a bare one), their number in one request and the rate of requests (<tt>&lt;policy-violation/&gt;</tt> of type <tt>wait</tt>). It allows for one key per other participant in each request, and for a request of every participant when someone joins or leaves. A client MAY divide the recipients over several requests.</li>
+      <li>A receiver MUST take a key only from the channel of its call, and MUST open it with the public key in the sender's item. It MAY hold a key for a short time until that item comes, and drops one that does not open.</li>
+    </ul>
+  </section2>
+  <section2 topic='When keys are made' anchor='e2ee-policy'>
+    <ul>
+      <li>A participant MUST seal its key to everyone in the call before it publishes media, and to each newcomer, and again to a participant whose call key changed.</li>
+      <li>When a participant that held its key leaves, a participant MUST make a new key at the next index, seal it to those left, and use it as soon as they can be expected to have it, about a second later. It SHOULD also make a new one at intervals, such as an hour.</li>
+      <li>Nothing of a participant is played before its key came. A client that cannot encrypt frames MUST NOT join, and says why.</li>
+      <li>A client MUST NOT join a call whose <tt>voice#e2ee</tt> it does not know, and MUST give a join up whose result names another <tt>e2ee</tt> than discovery did. It never joins in the clear, whatever the service says.</li>
+    </ul>
+  </section2>
+</section1>
+
+<section1 topic='The Channel&apos;s Chat' anchor='chat'>
+  <p>A voice channel has a chat unless its option <tt>voice-chat</tt> is 0: the timeline of the channel JID itself, and no paired text channel. With one, the channel has everything a text channel of the framework has, beside what this document adds:</p>
+  <ul>
+    <li><em>Discovery.</em> <tt>voice#chat</tt> 1, the identity <tt>conference/text</tt> beside <tt>conference/audio-video</tt>, and a text channel's features, <tt>http://jabber.org/protocol/muc</tt> among them. It stays out of the service's disco#items.</li>
+    <li><em>Joining and writing</em> are a text channel's: the XEP-0045 join, groupchat messages, the archive, corrections, reactions, moderation and passive delivery. A member holds the voice permissions and the text ones there together, by the same hats and overwrites. The chat and the call are independent: whoever sees the channel reads the chat, in the call or not, and joining one does not join the other.</li>
+    <li><em>Encryption.</em> The chat is an encrypted channel of the framework, never a clear one: an entry <tt>urn:xmpp:mux-chat:clear:0</tt> in the <tt>requires</tt> of a voice channel is <tt>&lt;bad-request/&gt;</tt>. The keys of the call are not used for it, since they live as long as the call and the chat is read afterwards. An anonymous login may join the call and not the chat.</li>
+    <li><em>Notifications.</em> A member who chose nothing is subscribed at <tt>mentions</tt>; the framework's default rules do not reach a voice channel. No "joined the call" lines are written to a chat.</li>
+  </ul>
+  <p>Without a chat there MUST NOT be a <tt>conference/text</tt> identity nor the feature <tt>http://jabber.org/protocol/muc</tt>, so a MUC client does not offer the channel, and a MUC join presence is answered with <tt>&lt;feature-not-implemented/&gt;</tt> of type <tt>cancel</tt> whose text names this namespace. When the option is turned off the chat's occupants are put out (status 321), and the archive is kept but not served until it is on again.</p>
+</section1>
+
+<section1 topic='Moderation' anchor='moderation'>
+  <p>A moderator acts on a participant by <tt>&lt;moderate occupant-id='…'/&gt;</tt> to the channel JID with exactly one action child.</p>
+  <example caption='Romeo mutes Tybalt&apos;s microphone'><![CDATA[
+<iq type='set' to='verona.lounge@mux.example.org' id='m1'>
+  <moderate xmlns='urn:xmpp:mux-chat:voice:0' occupant-id='9f8e7d6c5b4a39281706f5e4'>
+    <server-mute/>
+  </moderate>
+</iq>
+
+<iq type='result' from='verona.lounge@mux.example.org' to='romeo@example.org/orchard' id='m1'/>]]></example>
+  <table caption='Actions'>
+    <tr><th>Action</th><th>Needs</th><th>Effect</th></tr>
+    <tr><td><tt>&lt;server-mute/&gt;</tt>; <tt>media='camera'</tt> or <tt>'screen'</tt> for that source; <tt>value='0'</tt> lifts</td><td><tt>mute-members</tt></td><td>the source is taken out of the participant's grants and its tracks of that source muted; kept until lifted. Lifting gives the source back; the participant unmutes itself</td></tr>
+    <tr><td><tt>&lt;server-deaf/&gt;</tt>; <tt>value='0'</tt> lifts</td><td><tt>mute-members</tt></td><td>subscribing is taken away; kept until lifted</td></tr>
+    <tr><td><tt>&lt;disconnect/&gt;</tt></td><td><tt>move-members</tt></td><td>removed from the call, the item retracted; it may join again</td></tr>
+    <tr><td><tt>&lt;ban/&gt;</tt>, optional <tt>until</tt> (&xep0082;, in the future); <tt>value='0'</tt> lifts</td><td><tt>mute-members</tt> and <tt>move-members</tt></td><td>removed, and refused at <tt>&lt;join/&gt;</tt> while the ban holds</td></tr>
+    <tr><td><tt>&lt;move to='JID'/&gt;</tt></td><td><tt>move-members</tt> here and in the target</td><td><tt>to</tt> is a live voice channel of the same room the member may connect to (else <tt>&lt;bad-request/&gt;</tt>); removed here, and told where to go by a headline message carrying <tt>&lt;moved to='JID' by='occupant-id'/&gt;</tt>; the client joins there</td></tr>
+    <tr><td><tt>&lt;speaker/&gt;</tt>; <tt>value='0'</tt> sends back to the audience</td><td><tt>mute-members</tt></td><td>stage channels only (else <tt>&lt;bad-request/&gt;</tt>); the hand dropped</td></tr>
+  </table>
+  <example caption='Tybalt is moved to the garden'><![CDATA[
+<message from='verona.lounge@mux.example.org' to='tybalt@example.org' type='headline'>
+  <moved xmlns='urn:xmpp:mux-chat:voice:0' to='verona.garden@mux.example.org' by='a1b2c3d4e5f6a7b8c9d0e1f2'/>
+</message>]]></example>
+  <ul>
+    <li><tt>occupant-id</tt> names a member of the room (else <tt>&lt;item-not-found/&gt;</tt>); one's own is <tt>&lt;not-allowed/&gt;</tt>; a member the actor does not outrank, by the framework's hierarchy, is <tt>&lt;forbidden/&gt;</tt>.</li>
+    <li><tt>&lt;disconnect/&gt;</tt>, <tt>&lt;move/&gt;</tt> and <tt>&lt;speaker/&gt;</tt> need the member in the call (else <tt>&lt;item-not-found/&gt;</tt> with <tt>&lt;not-in-call/&gt;</tt>); mutes, deafening and bans apply ahead of a join too.</li>
+    <li>A missing or unknown action, a bad <tt>media</tt>, <tt>value</tt> or <tt>until</tt> is <tt>&lt;bad-request/&gt;</tt>.</li>
+    <li>The result comes once the conference server has applied the change; when it does not answer, the reply is <tt>&lt;service-unavailable/&gt;</tt> with <tt>&lt;sfu-down/&gt;</tt>, and what the service keeps (a mute, a ban) stays and MUST be enforced at the next reconciliation.</li>
+    <li>Every enforced change is mirrored in the item.</li>
+  </ul>
+  <p>A server mute (per source), a server deafening and a voice ban MUST be kept per occupant id and channel and survive leaving, rejoining and restarts: the next token already lacks the source. Stage speakers are not kept; they are the call's state.</p>
+</section1>
+
+<section1 topic='Inviting to a Call' anchor='invite'>
+  <p>A "come to voice" is a &xep0482; invitation with a child of this namespace naming the channel. In a text channel it passes as any groupchat message and does not ring (in an encrypted channel without a body, or with an encrypted one); as a direct message it is a personal call invitation and the answers are XEP-0482's. The receiving client SHOULD check by disco#info that <tt>channel</tt> is a voice channel before it offers to join.</p>
+  <example caption='Come to the lounge'><![CDATA[
+<message to='verona.square@mux.example.org' type='groupchat' id='inv1'>
+  <invite xmlns='urn:xmpp:call-invites:0'>
+    <voice xmlns='urn:xmpp:mux-chat:voice:0' channel='verona.lounge@mux.example.org'/>
+  </invite>
+  <body>Come to the Lounge</body>
+</message>]]></example>
+</section1>
+
+<section1 topic='Error Conditions' anchor='errors'>
+  <table caption='Conditions this document uses'>
+    <tr><th>Condition</th><th>Type</th><th>When</th></tr>
+    <tr><td><tt>item-not-found</tt></td><td><tt>cancel</tt></td><td>no such channel, or one the requester may not see; a member not in the call (with <tt>&lt;not-in-call/&gt;</tt>) or an occupant id not of the room, on a moderation</td></tr>
+    <tr><td><tt>not-acceptable</tt></td><td><tt>modify</tt> (<tt>cancel</tt> in the requirements gate)</td><td>a join without a well-formed call key, with <tt>&lt;key-required/&gt;</tt>; <tt>&lt;keys/&gt;</tt> where the keys travel another way; the session lacks what the channel requires, with the framework's <tt>&lt;requires/&gt;</tt></td></tr>
+    <tr><td><tt>forbidden</tt></td><td><tt>auth</tt></td><td>not a member (with <tt>&lt;not-member/&gt;</tt>); no <tt>connect</tt>; voice-banned (with <tt>&lt;banned/&gt;</tt>); the hierarchy refusing a moderation</td></tr>
+    <tr><td><tt>not-allowed</tt></td><td><tt>cancel</tt></td><td>the call is full (with <tt>&lt;channel-full/&gt;</tt>); a state or keys from a member not in the call (with <tt>&lt;not-in-call/&gt;</tt>); a hand without <tt>request-to-speak</tt> or off a stage; a moderation of oneself</td></tr>
+    <tr><td><tt>bad-request</tt></td><td><tt>modify</tt></td><td>a voice option on a channel of another kind or out of range; a bad action, <tt>media</tt>, <tt>value</tt>, <tt>until</tt> or <tt>to</tt>; a stage action off a stage; a key index out of range</td></tr>
+    <tr><td><tt>policy-violation</tt></td><td><tt>wait</tt></td><td>states, leaves or keys sent faster than the service allows</td></tr>
+    <tr><td><tt>resource-constraint</tt></td><td><tt>wait</tt></td><td>joins faster than the service allows</td></tr>
+    <tr><td><tt>service-unavailable</tt></td><td><tt>wait</tt></td><td>the conference server is not configured or does not answer (with <tt>&lt;sfu-down/&gt;</tt>)</td></tr>
+    <tr><td><tt>feature-not-implemented</tt></td><td><tt>cancel</tt></td><td>a MUC join presence to a voice channel without a chat</td></tr>
+  </table>
+</section1>
+
+<section1 topic='Business Rules' anchor='rules'>
+  <ul>
+    <li>The service MUST reconcile its view with the conference server: at intervals while a call is live, after a join, after a leave, after each moderation, and at once after every change that can take a member's <tt>view</tt> or <tt>connect</tt> in the room, it asks the server who is in. It publishes an item for each participant that is a member or guest of the room holding <tt>connect</tt> there and not voice-banned; removes from the server a participant that is none of that, including an identity that names no member; brings each participant's grants into line with what its token would say now; and retracts the items of participants the server no longer lists. A destroyed channel or room has its conference room deleted.</li>
+    <li>Exactly one authority talks to the conference server for a channel at a time; when that authority changes (a failover), media keep flowing and the new one rebuilds the occupancy node from the server's answer.</li>
+    <li>A token MUST be issued only for a conference room that the service knows to exist and to stay until the client can have connected.</li>
+    <li>A service with no conference server configured answers <tt>voice#transport</tt> <tt>none</tt>, keeps the channel listed and refuses joins, so a client shows the channel as unavailable rather than missing.</li>
+  </ul>
+</section1>
+
+<section1 topic='Implementation Notes' anchor='impl'>
+  <p>The reference implementation, MUX, uses the namespace <tt>https://ns.another.im/mux/voice/0</tt> in place of <tt>urn:xmpp:mux-chat:voice:0</tt>, the node and the form type under it, and the string <tt>another.im voice frame key 0</tt> in place of the namespace in the <tt>info</tt> of <link url='#e2ee-seal'>Sealing a frame key</link>, until this document is accepted; the two are otherwise the same wire. Its client seals a signature by its OMEMO identity after the frame key; that format is not part of this document.</p>
+  <p>With the <tt>livekit</tt> transport the conference room's name is a hash of the namespace, the service's domain and the channel's internal id, so a renamed channel keeps its call and the server sees no JID; a token is valid for one minute for a new connection (the client connects at once, and the server refreshes a connected participant's token); reconciliation asks the server every 20 seconds while a call is live.</p>
+</section1>
+
+<section1 topic='Security Considerations' anchor='security'>
+  <ul>
+    <li>The service holds the conference server's credentials; clients receive a token for one connection with the least grants and never call the server's administrative interface. The token is a bearer secret: it MUST be carried only over an encrypted stream and SHOULD NOT be logged; a service MUST give it a short life for a new connection, so that a token at rest in a client's memory is worth little.</li>
+    <li>Because the identity is the occupant id, a second connection with a valid token replaces the first: a token that leaks within its life lets its holder displace the member's own device for as long as the member does not reconnect. The short life and the rate of joins bound this.</li>
+    <li>The conference server sees occupant ids, nicks, timing, packet sizes and audio levels; never JIDs or channel names.</li>
+    <li>The service and the conference server see who is in a call, when and from where; the protocol gives neither of them a key to what is said. But the service hands out the call keys, and this document binds them to no identity: a dishonest service could put keys of its own in the items and read what is sealed to them. The encryption protects from the conference server and its operator, not from a service that attacks. Clients that hold an authenticated channel with each other, such as &xep0384; sessions between verified devices, are advised to check the call keys over it; a signature of the call key can travel sealed with the frame key (<tt>more</tt> in <link url='#e2ee-seal'>Sealing a frame key</link>), where the service that relays it cannot alter it.</li>
+    <li>The rule that nothing goes in the clear is the client's to keep: discovery and the join's result both come from the service, the party the encryption protects from.</li>
+    <li>A participant's own flags are its word; enforcement is the server's grants, set by the service.</li>
+    <li>Reconciliation removes every participant the room does not admit, at once when it loses the standing its token was issued for, else within one interval; and the token admits no new connection beyond its short life, and the subscription gate keeps an unannounced participant silent meanwhile. A client that does not apply the gate may play media from a participant the room never admitted.</li>
+    <li>Guests join calls by the framework's rules and hold the guest hat's voice permissions only; a room that does not want guests in its calls closes the channel to the guest hat by an overwrite or sets <tt>guests</tt> to 0.</li>
+    <li>Joins, states, keys and leaves are rate-limited per member and channel; a service MUST refuse beyond its bounds rather than relay them to the conference server.</li>
+  </ul>
+</section1>
+
+<section1 topic='Privacy Considerations' anchor='privacy'>
+  <ul>
+    <li>Who is in a call, since when, and with what flags is published to everyone who may see the channel, member or not in the call; a member who does not want that joins no call.</li>
+    <li>The conference server is a third party to XMPP: it learns the occupant ids and nicks of the participants and the media metadata of a call. Its operator may differ from the service's.</li>
+    <li>The service learns when each member joins and leaves a call; the media do not pass through it.</li>
+  </ul>
+</section1>
+
+<section1 topic='Accessibility Considerations' anchor='access'>
+  <p>A stage channel's raised hands and speakers, and who is muted, are in the occupancy node as elements, so a client can tell them in words. The chat gives a call a text timeline for those who cannot hear or speak.</p>
+</section1>
+
+<section1 topic='IANA Considerations' anchor='iana'>
+  <p>This document requires no interaction with the Internet Assigned Numbers Authority (IANA).</p>
+</section1>
+
+<section1 topic='XMPP Registrar Considerations' anchor='registrar'>
+  <section2 topic='Protocol namespaces' anchor='registrar-ns'>
+    <p>This specification defines the XML namespace <tt>urn:xmpp:mux-chat:voice:0</tt>. Upon advancement of this specification from a status of Experimental to a status of Draft, the &REGISTRAR; shall add it to the registry located at &NAMESPACES;, as described in Section 4 of &xep0053;. If the namespace is modified in a way that is not backwards-compatible, its version number shall be incremented from "0" to "1" (and so on).</p>
+  </section2>
+  <section2 topic='Service discovery features' anchor='registrar-features'>
+    <code><![CDATA[
+<var>
+  <name>urn:xmpp:mux-chat:voice:0</name>
+  <desc>The entity is a MUX voice channel.</desc>
+  <doc>XEP-xxxx</doc>
+</var>]]></code>
+  </section2>
+  <section2 topic='Channel kinds' anchor='registrar-kinds'>
+    <p>This specification defines the channel kind <tt>voice</tt> of the framework's <tt>kind</tt> field.</p>
+  </section2>
+  <section2 topic='Field standardization' anchor='registrar-forms'>
+    <p>&xep0068; defines a process for standardizing the fields used within Data Forms. The Registrar shall include the following form and fields in its registry (see &FORMTYPES;):</p>
+    <code><![CDATA[
+<form_type>
+  <name>urn:xmpp:mux-chat:voice:0#info</name>
+  <doc>XEP-xxxx</doc>
+  <desc>A voice channel, in its disco#info.</desc>
+  <field var='voice#room' type='jid-single' label='The room'/>
+  <field var='voice#transport' type='text-single' label='The media transport'/>
+  <field var='voice#participants' type='text-single' label='Participants now'/>
+  <field var='voice#max' type='text-single' label='Most participants'/>
+  <field var='voice#video' type='boolean' label='Cameras allowed'/>
+  <field var='voice#screen' type='boolean' label='Screen sharing allowed'/>
+  <field var='voice#stage' type='boolean' label='Stage channel'/>
+  <field var='voice#e2ee' type='text-single' label='Media encryption'/>
+  <field var='voice#chat' type='boolean' label='The channel has a chat'/>
+</form_type>
+
+<form_type>
+  <name>urn:xmpp:mux-chat:0#channelconfig</name>
+  <doc>XEP-xxxx</doc>
+  <field var='voice-max' type='text-single' label='Most participants'/>
+  <field var='voice-video' type='boolean' label='Cameras allowed'/>
+  <field var='voice-screen' type='boolean' label='Screen sharing allowed'/>
+  <field var='voice-stage' type='boolean' label='Stage channel'/>
+  <field var='voice-chat' type='boolean' label='The channel has a chat'/>
+</form_type>]]></code>
+  </section2>
+  <section2 topic='Transports' anchor='registrar-transports'>
+    <p>The Registrar shall maintain a registry of values of the <tt>voice#transport</tt> field. Each entry names the protocol a client speaks to the conference server, what the <tt>url</tt> of a <tt>&lt;join/&gt;</tt> result is, what the <tt>token</tt> is, and how a frame key encrypts a frame. The registration template:</p>
+    <code><![CDATA[
+<transport>
+  <name>the value of voice#transport</name>
+  <desc>the client protocol, the meaning of url, the form of token and the encryption of frames</desc>
+  <doc>the document that defines them</doc>
+</transport>]]></code>
+    <p>The initial entries:</p>
+    <code><![CDATA[
+<transport>
+  <name>none</name>
+  <desc>No conference server is configured; a join is refused.</desc>
+  <doc>XEP-xxxx</doc>
+</transport>
+<transport>
+  <name>livekit</name>
+  <desc>The conference server speaks the LiveKit client protocol (https://docs.livekit.io/). url is
+  the signalling WebSocket URL; token is a LiveKit access token whose identity is the member's
+  occupant id, whose display name is the member's nick and whose grants are exactly those the
+  Joining section derives from the member's permissions: room join, subscribing unless
+  server-deafened, and the publishable sources (microphone, camera, screen share) it may use;
+  no administrative, recording, room-creation or listing grant, no hidden participation, no data
+  messages and no metadata updates. Frames are encrypted by LiveKit's frame encryption (AES-GCM) with
+  one key per participant: the frame key and its index are its key material and key index, its
+  derivation HKDF with the salt "LKFrameEncryptionKey", its ratchet window 8. The conference room name is opaque to the client.</desc>
+  <doc>XEP-xxxx</doc>
+</transport>]]></code>
+  </section2>
+</section1>
+
+<section1 topic='XML Schema' anchor='schema'>
+  <code><![CDATA[
+<?xml version='1.0' encoding='UTF-8'?>
+<xs:schema xmlns:xs='http://www.w3.org/2001/XMLSchema'
+           targetNamespace='urn:xmpp:mux-chat:voice:0' xmlns='urn:xmpp:mux-chat:voice:0'
+           elementFormDefault='qualified'>
+
+  <xs:import namespace='urn:xmpp:occupant-id:0'/>
+  <xs:import namespace='urn:xmpp:mux-chat:0'/>
+  <xs:import namespace='http://jabber.org/protocol/nick'/>
+
+  <xs:element name='join'>
+    <xs:complexType>
+      <xs:all>
+        <xs:element name='key' type='callKey' minOccurs='0'/>
+        <xs:element ref='nick:nick' xmlns:nick='http://jabber.org/protocol/nick' minOccurs='0'/>
+        <xs:element ref='mux:guest' xmlns:mux='urn:xmpp:mux-chat:0' minOccurs='0'/>
+      </xs:all>
+      <xs:attribute name='url' type='xs:anyURI' use='optional'/>
+      <xs:attribute name='token' type='xs:string' use='optional'/>
+      <xs:attribute name='identity' type='xs:string' use='optional'/>
+      <xs:attribute name='room' type='xs:string' use='optional'/>
+      <xs:attribute name='expires' type='xs:dateTime' use='optional'/>
+      <xs:attribute name='e2ee' type='xs:NCName' use='optional'/>
+    </xs:complexType>
+  </xs:element>
+  <xs:element name='leave' type='empty'/>
+  <xs:complexType name='callKey'>
+    <xs:attribute name='pub' type='xs:base64Binary' use='required'/>
+  </xs:complexType>
+
+  <xs:element name='keys'>
+    <xs:complexType>
+      <xs:sequence>
+        <xs:element name='key' maxOccurs='unbounded'>
+          <xs:complexType>
+            <xs:simpleContent>
+              <xs:extension base='xs:base64Binary'>
+                <xs:attribute name='to' type='xs:string' use='required'/>
+              </xs:extension>
+            </xs:simpleContent>
+          </xs:complexType>
+        </xs:element>
+      </xs:sequence>
+      <xs:attribute name='index' type='xs:unsignedByte' use='required'/>
+      <xs:attribute name='from' type='xs:string' use='optional'/>
+    </xs:complexType>
+  </xs:element>
+
+  <xs:element name='state'>
+    <xs:complexType>
+      <xs:all>
+        <xs:element name='self-mute' type='empty' minOccurs='0'/>
+        <xs:element name='self-deaf' type='empty' minOccurs='0'/>
+        <xs:element name='hand' type='empty' minOccurs='0'/>
+      </xs:all>
+    </xs:complexType>
+  </xs:element>
+
+  <xs:element name='participant'>
+    <xs:complexType>
+      <xs:sequence>
+        <xs:element ref='oid:occupant-id' xmlns:oid='urn:xmpp:occupant-id:0'/>
+        <xs:element ref='mux:guest' xmlns:mux='urn:xmpp:mux-chat:0' minOccurs='0'/>
+        <xs:element name='self-mute' type='empty' minOccurs='0'/>
+        <xs:element name='self-deaf' type='empty' minOccurs='0'/>
+        <xs:element name='server-mute' type='byMedia' minOccurs='0' maxOccurs='3'/>
+        <xs:element name='server-deaf' type='by' minOccurs='0'/>
+        <xs:element name='camera' type='empty' minOccurs='0'/>
+        <xs:element name='screen' type='empty' minOccurs='0'/>
+        <xs:element name='hand' minOccurs='0'>
+          <xs:complexType><xs:attribute name='since' type='xs:dateTime' use='required'/></xs:complexType>
+        </xs:element>
+        <xs:element name='speaker' type='empty' minOccurs='0'/>
+        <xs:element name='key' type='callKey'/>
+      </xs:sequence>
+      <xs:attribute name='nick' type='xs:string' use='required'/>
+      <xs:attribute name='since' type='xs:dateTime' use='required'/>
+    </xs:complexType>
+  </xs:element>
+  <xs:complexType name='by'>
+    <xs:attribute name='by' type='xs:string' use='required'/>
+  </xs:complexType>
+  <xs:complexType name='byMedia'>
+    <xs:attribute name='by' type='xs:string' use='required'/>
+    <xs:attribute name='media' type='media' use='optional'/>
+  </xs:complexType>
+  <xs:simpleType name='media'>
+    <xs:restriction base='xs:NCName'>
+      <xs:enumeration value='camera'/>
+      <xs:enumeration value='screen'/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <xs:element name='moderate'>
+    <xs:complexType>
+      <xs:choice>
+        <xs:element name='server-mute' type='action'/>
+        <xs:element name='server-deaf' type='action'/>
+        <xs:element name='disconnect' type='empty'/>
+        <xs:element name='ban'>
+          <xs:complexType>
+            <xs:attribute name='value' type='xs:boolean' use='optional'/>
+            <xs:attribute name='until' type='xs:dateTime' use='optional'/>
+          </xs:complexType>
+        </xs:element>
+        <xs:element name='move'>
+          <xs:complexType><xs:attribute name='to' type='xs:string' use='required'/></xs:complexType>
+        </xs:element>
+        <xs:element name='speaker' type='action'/>
+      </xs:choice>
+      <xs:attribute name='occupant-id' type='xs:string' use='required'/>
+    </xs:complexType>
+  </xs:element>
+  <xs:complexType name='action'>
+    <xs:attribute name='value' type='xs:boolean' use='optional'/>
+    <xs:attribute name='media' type='media' use='optional'/>
+  </xs:complexType>
+  <xs:element name='moved'>
+    <xs:complexType>
+      <xs:attribute name='to' type='xs:string' use='required'/>
+      <xs:attribute name='by' type='xs:string' use='required'/>
+    </xs:complexType>
+  </xs:element>
+
+  <xs:element name='voice'>
+    <xs:complexType><xs:attribute name='channel' type='xs:string' use='required'/></xs:complexType>
+  </xs:element>
+
+  <xs:element name='not-member' type='empty'/>
+  <xs:element name='banned'>
+    <xs:complexType><xs:attribute name='until' type='xs:dateTime' use='optional'/></xs:complexType>
+  </xs:element>
+  <xs:element name='channel-full' type='empty'/>
+  <xs:element name='not-in-call' type='empty'/>
+  <xs:element name='key-required' type='empty'/>
+  <xs:element name='sfu-down' type='empty'/>
+  <xs:simpleType name='empty'>
+    <xs:restriction base='xs:string'>
+      <xs:enumeration value=''/>
+    </xs:restriction>
+  </xs:simpleType>
+</xs:schema>
+]]></code>
+</section1>
+
+<section1 topic='Acknowledgements' anchor='ack'>
+  <p>The occupancy node and the token-authority role follow what MatrixRTC does with a conference server; the stage mode and the sticky server mute follow what users of voice channels elsewhere expect.</p>
+</section1>
+</xep>
